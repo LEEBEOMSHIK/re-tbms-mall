@@ -36,7 +36,7 @@ def safe_return(value):
         or '://' in decoded or '//' in decoded):
         raise ValueError('Invalid return path.')
     parsed=urlsplit(decoded)
-    if parsed.fragment or not re.fullmatch(r'/(cart|orders|account(?:\/(?:profile|inquiries(?:\/(?:new|[a-f0-9-]{36}))?|claims(?:\/(?:new|[a-f0-9-]{36}))?|addresses(?:\/(?:new|[a-f0-9-]{36}\/edit))?))?|checkout(?:/[A-Za-z0-9_-]+)?|products(?:/[A-Za-z0-9_-]+)?)', parsed.path):
+    if parsed.fragment or not re.fullmatch(r'/(cart|orders|account(?:\/(?:reviews|orders(?:\/[a-f0-9-]{36}(?:\/reviews\/[a-f0-9-]{36})?)?|profile|inquiries(?:\/(?:new|[a-f0-9-]{36}))?|claims(?:\/(?:new|[a-f0-9-]{36}))?|addresses(?:\/(?:new|[a-f0-9-]{36}\/edit))?))?|checkout(?:/[A-Za-z0-9_-]+)?|products(?:/[A-Za-z0-9_-]+)?)', parsed.path):
         raise ValueError('Invalid return path.')
     return value
 
@@ -233,16 +233,16 @@ class CustomerStore:
         return self.public_customer(row)
 
     def item(self,catalog_db,sku_id,quantity,*,now=None):
-        result={'sku_id':sku_id,'product_id':'','name':'구매할 수 없는 상품','color':'','size':'','quantity':quantity,'price':None,'discount_price':None,'effective_price':None,'image':None,'available_quantity':0,'available':False,'unavailable_reason':'상품을 구매할 수 없습니다.','line_total':None}
+        result={'product_type':'apparel','sku_id':sku_id,'product_id':'','name':'구매할 수 없는 상품','color':'','size':'','quantity':quantity,'price':None,'discount_price':None,'effective_price':None,'image':None,'available_quantity':0,'available':False,'unavailable_reason':'상품을 구매할 수 없습니다.','line_total':None}
         sku=catalog_db.execute('SELECT * FROM skus WHERE id=? AND is_active=1',(sku_id,)).fetchone()
         if sku is None: return result
         try: product=PublicCatalog.product(catalog_db,sku['product_id'])
         except HTTPException as exc:
             if exc.status_code==404: return result
             raise
-        result.update({k:product[k] for k in ['name','price','discount_price','effective_price','image']})
-        from app.order_reservations import held_quantity
-        available_quantity = max(0, sku['on_hand'] - held_quantity(catalog_db, sku_id, now))
+        result.update({k:product[k] for k in ['name','price','discount_price','effective_price','image','product_type']})
+        from app.order_stock import committed_quantity
+        available_quantity = max(0, sku['on_hand'] - committed_quantity(catalog_db, sku_id, now))
         result.update(product_id=product['id'],color=sku['color'],size=sku['size'],available_quantity=available_quantity)
         if product['effective_price'] is None: result['unavailable_reason']='가격이 아직 정해지지 않았습니다.'
         elif available_quantity<quantity: result['unavailable_reason']='현재 재고가 부족합니다.'
@@ -311,9 +311,9 @@ def selected_cart_items(items, sku_ids):
         raise HTTPException(409, 'Cart selection changed. Reload before continuing.')
     return result
 
-def register_customer_routes(app,store):
+def register_customer_routes(app,store,information):
     from app.checkout import register_checkout_routes
-    register_checkout_routes(app,store)
+    register_checkout_routes(app,store,information)
     from app.customer_account import register_account_routes
     register_account_routes(app,store)
     prefix='/api/v1/customer'

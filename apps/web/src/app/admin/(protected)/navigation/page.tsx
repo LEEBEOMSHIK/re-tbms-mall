@@ -1,2 +1,3 @@
+import {requireAdminSession} from '@/lib/admin-session';
 import { AdminMenuManager } from './menu-manager';
-export default function MenuStatus(){return <AdminMenuManager mode="status"/>;}
+export default async function MenuStatus() {await requireAdminSession();return <AdminMenuManager mode="status"/>;}

@@ -15,6 +15,7 @@
 | CS | /v1/support-tickets | R14 내부 메모 분리 |
 | 시안 | /v1/design-projects, /{id}/versions, /{id}/exports | R19–R21 작성·검토·출력 권한 |
 | 관리자 | /v1/admin/products, /inventory-movements, /shipments, /refunds, /settlements | 역할별 권한, 단계별 활성화 |
+| 판매 운영 | /v1/admin/sales-analysis, /v1/admin/channel-mappings, /v1/admin/external-sku-review/demo/{channel}/{seller_account_id} | [판매 운영 계약](contracts/sales-operations.md) |
 | 외부 수신 | /v1/webhooks/payments/{provider}, /shipping/{provider} | 공급자 검증·중복 제거 |
 
 ## 공통 규약
@@ -220,3 +221,5 @@ WB174 홈 진열 관리는 사이트 관리에서 진입한다. WB176 디자인 
 
 ## WB218 관리자 catalog SKU 재고 가용 수량
 GET /api/v1/admin/catalog의 skus에 reserved_quantity, available_quantity 정수 필드를 추가한다. 동일 트랜잭션에서 held_quantities 일괄 조회. available_quantity=max(0,on_hand-reserved_quantity). 만료된 PRE_PROVIDER 확보는 정리 작업 전에도 제외하고, 해제되지 않은 결과 미확정 확보는 유지한다. SKU 사용/상품 게시와 무관한 재고 수량이다. 개별 SKU 쓰기 응답은 기존 계약 유지, 해당 필드가 없으면 클라이언트에서 추정하지 않는다. overview 대시보드 API는 변경하지 않는다.
+
+WB258. 관리자 inventory/overview 응답에 recent_receipts 배열을 추가한다. 항목은 id, product_id, product_name, code, quantity, created_at이다. 재고와 같은 category 및 sales_category 조건을 적용하고 receipt 양수 원장의 최근 등록순 최대 5건을 반환한다. 입고가 없으면 빈 배열이다.

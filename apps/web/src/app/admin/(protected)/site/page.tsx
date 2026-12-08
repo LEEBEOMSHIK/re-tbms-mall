@@ -1,12 +1,15 @@
+import {requireAdminSession} from '@/lib/admin-session';
 import Image from 'next/image';
 import Link from 'next/link';
+import {AdminActionIcon} from '@/components/ui/admin-action-icon';
+import {INFORMATION_ADMIN} from '@/lib/shop-information';
 import styles from './site.module.css';
 
 function Arrow() {
   return <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>;
 }
 
-export default function SiteManagement() {
+export default async function SiteManagement() {await requireAdminSession();
   return <main id="main" className={'admin-page ' + styles.page}>
     <header className={styles.header}>
       <h1>사이트 관리</h1>
@@ -46,6 +49,9 @@ export default function SiteManagement() {
         <section aria-labelledby="faq-tools">
           <h2 id="faq-tools" className={styles.groupTitle}>고객 안내</h2>
           <div className={styles.customerLinks}>
+            <Link href={INFORMATION_ADMIN} className={styles.row} aria-labelledby="shop-information-title">
+              <AdminActionIcon action="edit"/><div><h3 id="shop-information-title">고객 안내 관리</h3><p>사업자 · 고객센터 정보와 약관 · 배송 · 반품 안내 게시</p></div><Arrow/>
+            </Link>
             <Link href="/admin/faq" className={styles.row} aria-labelledby="faq-title">
               <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4m0 3h.01"/></svg>
               <div><h3 id="faq-title">자주 묻는 질문 관리</h3><p>질문·답변과 공개 여부, 노출 순서 관리</p></div><Arrow/>

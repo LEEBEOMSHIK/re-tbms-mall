@@ -173,7 +173,12 @@ schema13에서 product_publications(product_id PK/FK, status draft|published|pau
 WB87 통합 주의: 별도 WB83 시안 편집기 작업의 DB 변경과 원본 schema14 게시 변경은 아직 병합하지 않았다. 향후 통합 시 마이그레이션 버전·테이블 생성 순서를 조정하고 양쪽 기존 데이터 보존 검증을 수행한다.
 
 ## 구매 고객 리뷰 — WB91 / schema15
-product_reviews는 상품FK, 신뢰 고객/구매 식별자, 공개 작성자 표시명, rating1~5/body, hidden/deleted/reply, version, 작성/수정시각, 생성요청해시를 저장한다. 삭제되지 않은 고객·상품 조합 유일 인덱스와 공개 조회 인덱스를 둔다. review_history는 리뷰FK/action/reason/actor/snapshot/time으로 감사 이력을 보존한다. 고객 삭제는 논리 삭제이며 관리자 복원 불가다. 공개 DTO에는 고객/구매ID와 관리 감사정보를 포함하지 않는다. 평균과 개수는 공개·미삭제 행에서 조회 시 집계하며 별도 수동 평점 필드는 없다. 회원/주문 모델은 아직 연결되지 않았다.
+product_reviews는 상품FK, 신뢰 고객/구매 식별자, 공개 작성자 표시명, rating REAL 0.5~5.0(0.5단위 CHECK)/body, hidden/deleted/reply, version, 작성/수정시각, 생성요청해시를 저장한다. 삭제되지 않은 고객·상품 조합 유일 인덱스와 공개 조회 인덱스를 둔다. review_history는 리뷰FK/action/reason/actor/snapshot/time으로 감사 이력을 보존한다. 고객 삭제는 논리 삭제이며 관리자 복원 불가다. 공개 DTO에는 고객/구매ID와 관리 감사정보를 포함하지 않는다. 평균과 개수는 공개·미삭제 행에서 조회 시 집계하며 별도 수동 평점 필드는 없다. 본인 배송 완료 주문의 리뷰 API와 연결한다(WB238).
 
 ## 판매 가격 확장 — schema16 / WB92
 product_publications 및 publication_history에 discount_price INTEGER NULL CHECK(discount_price>=0)를 추가한다. 기본가와의 유효성은 서버에서검증하며 effective_price/discount_rate는 저장하지 않고 계산한다. 기존 가격/이력은 유지하고 schema15백업 후 추가한다.
+
+WB240: catalogue v18→19는 사전 SQLite backup 후 트랜잭션에서 리뷰 테이블 제약을 갱신하고 모든 리뷰/이력을 복사한다. 외래키/유일 인덱스 유지, 실패시 rollback. 복구는 API 중지 후 pre-v19 백업을 별도 보존한 현 DB 대신 복원하고 이전 소스와 함께 실행한다. 복원 시점 이후 작성 데이터는 별도 보존·재적용해야 한다.
+
+## 상품 유형 호환 확장 (schema v20 / R114)
+products와 option_values의 product_type 기본값 apparel로 기존 레코드를 보존한다. 판매 옵션의 물리적 color_id/size_id 필드는 유지하되 유형별 의미는 `docs/contracts/product-types.md`를 따른다. 기존 SKU·원장·주문 스냅샷을 재생성하지 않는다. 스키마 갱신은 사전 SQLite 백업과 원자적 실행을 사용한다.

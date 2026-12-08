@@ -41,6 +41,29 @@ setup은 `apps/web/.env.example`을 `.env.local`로, `services/api/.env.example`
 
 `NEXT_PUBLIC_API_BASE_URL`은 브라우저에서 보이는 API 주소이므로 비밀값을 넣지 않습니다. 기본값은 `http://127.0.0.1:8100`입니다. API의 `CORS_ORIGINS`는 쉼표로 구분한 허용 origin 목록이며 기본 웹 주소만 허용합니다. 변경 후 서버를 재시작합니다. 기본 서버는 루프백 주소에서만 실행하며 외부 인터넷에 노출하지 않습니다.
 
+### 쿠팡 주문 연결 확인
+
+WING의 업체코드, Access Key와 Secret Key를 `services/api/.env`의 `COUPANG_VENDOR_ID`, `COUPANG_ACCESS_KEY`, `COUPANG_SECRET_KEY`에 입력합니다. 기존 환경 파일의 해당 항목이 없으면 [환경변수 예제](services/api/.env.example)에서 세 줄을 추가합니다. API 서버를 띄우지 않아도 `services/api`에서 다음 명령을 실행할 수 있습니다.
+
+```powershell
+.\.venv\Scripts\python.exe -m app.coupang_orders --check-only
+.\.venv\Scripts\python.exe -m app.coupang_orders --live
+```
+
+`--check-only`는 로컬 설정만 검사합니다. `--live`는 한국 시간 최근 7일의 결제완료 주문을 읽고 최대 두 페이지의 건수만 표시합니다. `--from YYYY-MM-DD --to YYYY-MM-DD`로 기간을, `--status FINAL_DELIVERY`로 배송완료 상태를 지정할 수 있습니다. 조회 건수는 쿠팡 연결 확인용이며 자동 수집과 판매 분석 반영은 후속입니다. [검증 기록](docs/reviews/coupang-orders-api-check.md)
+
+### 스마트스토어 주문 연결 확인
+
+내 스토어 애플리케이션을 등록하고 주문·판매자정보 조회 권한과 호출 IP를 확인합니다. [환경변수 예제](services/api/.env.example)의 `SMARTSTORE_CLIENT_ID`, `SMARTSTORE_CLIENT_SECRET`, `SMARTSTORE_ACCOUNT_UID`, `SMARTSTORE_CHANNEL_NO`를 서버의 `services/api/.env`에 설정합니다. 처음 설치한 환경이거나 의존성이 바뀌었다면 저장소 루트에서 `.\scripts\setup.ps1`을 실행합니다.
+
+```powershell
+cd C:\projects\re-tbms-mall\services\api
+.\.venv\Scripts\python.exe -m app.smartstore_orders --check-only
+.\.venv\Scripts\python.exe -m app.smartstore_orders --live
+```
+
+`--check-only`는 로컬 설정 검사입니다. `--live`는 최근 24시간의 상품 주문 변경 내역을 읽고 건수만 출력합니다. 다른 기간은 시간대가 포함된 ISO 일시를 `--from`과 `--to`로 지정하며 한 번에 최대 24시간입니다. 대체 엑셀 경로는 현재 합성 양식으로 검증돼 있습니다. [스마트스토어 검증 기록](docs/reviews/smartstore-order-read.md)
+
 ## 검증 명령
 
 ```powershell

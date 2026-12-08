@@ -1,0 +1,1 @@
+import {requireAdminSession} from '@/lib/admin-session';import {SalesCategoryManager} from '../manager';export default async function Page(){await requireAdminSession();return <SalesCategoryManager mode="new"/>}

@@ -7,9 +7,14 @@
 .commerce-footer .company-details{display:grid;gap:var(--space-1);border:0;margin:var(--space-4) 0 0;padding:0}
 .commerce-footer .company-details div{display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .commerce-footer .company-details dt{font-weight:400}
+.commerce-footer .company-details dd,.commerce-footer .mobile-footer-company dd{min-width:0;overflow-wrap:anywhere}
+.commerce-footer .mobile-footer-help>a{display:inline-flex;align-items:center;min-height:44px}
+.commerce-footer .mobile-footer-company>p{padding-block-end:var(--space-4);font-size:var(--text-sm)}
 .commerce-footer section>p{line-height:1.9}
 .commerce-footer .footer-caption{margin-top:var(--space-4)}
 .commerce-footer .footer-bottom{display:flex;justify-content:space-between;gap:var(--space-4);border-top:1px solid var(--color-line);margin-top:var(--space-8);padding-top:var(--space-6)}
 @media(max-width:1023px){.commerce-footer .footer-columns{grid-template-columns:2fr 1fr}.commerce-footer .footer-bottom{flex-wrap:wrap}}
 @media(max-width:639px){.commerce-footer .footer-columns{grid-template-columns:1fr 1fr;gap:var(--space-8) var(--space-4)}.commerce-footer .footer-brand,.commerce-footer section:last-child{grid-column:1/-1}.commerce-footer .footer-bottom{flex-direction:column}}
 .policy-page{padding-block:var(--space-12);max-width:800px;min-height:55vh}.policy-page .policy-notice{background:var(--color-subtle);padding:var(--space-6);margin-block:var(--space-6);line-height:1.8}.policy-page section{margin-block:var(--space-8)}.policy-page section h2{font-size:var(--text-lg);margin-bottom:var(--space-3)}.policy-page section p{color:var(--color-secondary);line-height:1.9}
+.policy-page .policy-body p{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--color-text)}
+.policy-date{color:var(--color-secondary);margin-block-start:var(--space-3);font-size:var(--text-sm)}

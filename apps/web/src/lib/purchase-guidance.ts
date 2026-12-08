@@ -22,4 +22,4 @@ export const purchaseGuidance = {
 } as const;
 
 export type PurchaseGuidanceKind = keyof typeof purchaseGuidance;
-export const purchaseGuidanceNotice = '현재 결제 서비스 준비 중입니다. 아래는 오픈 시 적용할 운영 기준이며, 실제 배송·교환·반품 접수는 아직 제공하지 않습니다.';
+export const purchaseGuidanceNotice = '공개 안내를 준비 중입니다. 아래에서 적용 예정인 구매 기준을 확인할 수 있어요.';

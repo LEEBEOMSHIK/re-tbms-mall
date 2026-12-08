@@ -27,6 +27,23 @@ def initial():
     return {'revision': 0, 'groups': deepcopy(DEFAULT_GROUPS)}
 
 
+def without_sales_menus(value):
+    previous = deepcopy(value)
+    for group in previous['groups']:
+        group['items'] = [item for item in group['items'] if item['id'] not in {'sales-analysis', 'sales-channels'}]
+    return previous
+
+
+def assert_historic_upgrade(actual, expected_without_sales):
+    assert without_sales_menus(actual) == expected_without_sales
+    items = next(group['items'] for group in actual['groups'] if any(item['id'] == 'orders' for item in group['items']))
+    orders_index = next(index for index, item in enumerate(items) if item['id'] == 'orders')
+    assert items[orders_index + 1:orders_index + 3] == [
+        {'id': 'sales-analysis', 'visible': True},
+        {'id': 'sales-channels', 'visible': True},
+    ]
+
+
 def test_auth_and_default_read_are_private_and_do_not_create_storage(setup):
     client, _, path = setup
     for method in ['get', 'put']:
@@ -35,6 +52,9 @@ def test_auth_and_default_read_are_private_and_do_not_create_storage(setup):
     response = client.get(URL, headers=AUTH)
     assert response.status_code == 200
     assert response.json() == initial()
+    assert [item['id'] for item in response.json()['groups'][0]['items']] == [
+        'home', 'catalog', 'categories', 'inventory', 'orders', 'sales-analysis', 'sales-channels',
+    ]
     assert response.headers['cache-control'] == 'no-store'
     assert not (path / 'admin-navigation.sqlite3').exists()
 
@@ -169,9 +189,9 @@ def test_concurrent_writers_cannot_overwrite_same_revision(tmp_path):
 
 
 def legacy_state():
-    value = initial()
+    value = without_sales_menus(initial())
     for group in value['groups']:
-        group['items'] = [item for item in group['items'] if item['id'] not in {'design-system', 'payment-preparation', 'orders', 'carrier-preparation'}]
+        group['items'] = [item for item in group['items'] if item['id'] not in {'categories', 'design-system', 'payment-preparation', 'orders', 'carrier-preparation'}]
     return value
 
 
@@ -193,8 +213,9 @@ def test_legacy_read_adds_payment_menu_without_overwriting_customization(tmp_pat
     expected['groups'][0]['items'].append({'id': 'payment-preparation', 'visible': True})
     expected['groups'][0]['items'].append({'id': 'carrier-preparation', 'visible': True})
     expected['groups'][0]['items'].insert(1, {'id': 'design-system', 'visible': True})
+    expected['groups'][-1]['items'].insert(2, {'id': 'categories', 'visible': True})
     expected['groups'][-1]['items'].append({'id': 'orders', 'visible': True})
-    assert actual == expected
+    assert_historic_upgrade(actual, expected)
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT state FROM admin_navigation').fetchone()[0] == raw
     saved = AdminNavigationStore(path).save(NavigationState.model_validate(actual))
@@ -220,20 +241,20 @@ def test_incomplete_legacy_storage_is_not_silently_repaired(tmp_path):
     assert error.value.status_code == 503
 
 
-def test_all_twelve_menus_can_share_one_group(setup):
+def test_all_fifteen_menus_can_share_one_group(setup):
     client, _, _ = setup
     value = initial()
-    assert len(MENU_IDS) == 12
     items = [item for group in value['groups'] for item in group['items']]
+    assert len(items) == 15
     value['groups'] = [{'id': 'all', 'label': '전체', 'visible': True, 'items': items}]
     assert client.put(URL, headers=AUTH, json=value).status_code == 200
 
 
 def test_previous_nine_menu_state_adds_orders_to_inventory_group_preserving_everything(tmp_path):
     path = tmp_path / 'previous.sqlite3'
-    old = initial()
+    old = without_sales_menus(initial())
     for group in old['groups']:
-        group['items'] = [item for item in group['items'] if item['id'] not in {'design-system', 'orders', 'carrier-preparation'}]
+        group['items'] = [item for item in group['items'] if item['id'] not in {'categories', 'design-system', 'orders', 'carrier-preparation'}]
     old['revision'] = 13
     old['groups'][0]['id'] = 'custom-operations'
     old['groups'][0]['label'] = '개인 설정'
@@ -248,8 +269,9 @@ def test_previous_nine_menu_state_adds_orders_to_inventory_group_preserving_ever
     expected = deepcopy(old)
     expected['groups'][0]['items'].append({'id': 'carrier-preparation', 'visible': True})
     expected['groups'][0]['items'].insert(1, {'id': 'design-system', 'visible': True})
+    expected['groups'][-1]['items'].insert(2, {'id': 'categories', 'visible': True})
     expected['groups'][-1]['items'].append({'id': 'orders', 'visible': True})
-    assert upgraded == expected
+    assert_historic_upgrade(upgraded, expected)
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT state FROM admin_navigation').fetchone()[0] == raw
     saved = AdminNavigationStore(path).save(NavigationState.model_validate(upgraded))
@@ -258,7 +280,8 @@ def test_previous_nine_menu_state_adds_orders_to_inventory_group_preserving_ever
 
 def test_ten_menu_state_inserts_carrier_after_relocated_hidden_payment(tmp_path):
     store = AdminNavigationStore(tmp_path / 'ten.sqlite3')
-    old = initial()
+    old = without_sales_menus(initial())
+    old['groups'][0]['items'] = [i for i in old['groups'][0]['items'] if i['id'] != 'categories']
     project = old['groups'].pop()
     payment = next(item for item in project['items'] if item['id'] == 'payment-preparation')
     payment['visible'] = False
@@ -270,19 +293,22 @@ def test_ten_menu_state_inserts_carrier_after_relocated_hidden_payment(tmp_path)
     with store.transaction() as db:
         db.execute('INSERT INTO admin_navigation VALUES (1, ?)', (raw,))
     expected = deepcopy(old)
+    expected['groups'][0]['items'].insert(2, {'id': 'categories', 'visible': True})
     expected['groups'][0]['items'].append({'id':'design-system','visible':True})
     expected['groups'][1]['items'].insert(1, {'id': 'carrier-preparation', 'visible': True})
-    assert store.get() == expected
+    assert_historic_upgrade(store.get(), expected)
     with store.transaction() as db:
         assert db.execute('SELECT state FROM admin_navigation').fetchone()[0] == raw
 
 
 @pytest.mark.parametrize('separate_group', [True, False])
-def test_twelve_menu_state_projects_only_removed_item(setup, separate_group):
+def test_merchandising_menu_state_replaces_retired_item_with_current_additions(setup, separate_group):
     client, _, path = setup
     store = AdminNavigationStore(path / 'admin-navigation.sqlite3')
-    expected = initial()
+    expected = without_sales_menus(initial())
     expected['revision'] = 31
+    expected['groups'][0]['items'] = [i for i in expected['groups'][0]['items'] if i['id'] != 'categories']
+    expected['groups'][0]['items'].insert(2, {'id': 'categories', 'visible': True})
     expected['groups'].reverse()
     expected['groups'][1]['visible'] = False
     expected['groups'][1]['items'][0]['visible'] = False
@@ -293,22 +319,24 @@ def test_twelve_menu_state_projects_only_removed_item(setup, separate_group):
         expected['groups'] = [{'id':'single','label':'전체','visible':False,'items':items}]
     old = deepcopy(expected)
     for group in old['groups']:
-        group['items'] = [i for i in group['items'] if i['id'] != 'design-system']
+        group['items'] = [i for i in group['items'] if i['id'] not in {'categories', 'design-system'}]
     old['groups'][-1]['items'].insert(0, {'id':'merchandising','visible':False})
     raw = json.dumps(old)
     with store.transaction() as db:
         db.execute('INSERT INTO admin_navigation VALUES (1, ?)', (raw,))
-    assert client.get(URL, headers=AUTH).json() == expected
+    upgraded = client.get(URL, headers=AUTH).json()
+    assert_historic_upgrade(upgraded, expected)
     assert client.put(URL, headers=AUTH, json=old).status_code == 422
     with store.transaction() as db:
         assert db.execute('SELECT state FROM admin_navigation').fetchone()[0] == raw
-    assert client.put(URL, headers=AUTH, json=expected).json() == expected | {'revision':32}
+    assert client.put(URL, headers=AUTH, json=upgraded).json() == upgraded | {'revision':32}
 
 
 def test_eleven_menu_state_adds_design_system_after_moved_workboard(tmp_path):
     store = AdminNavigationStore(tmp_path / 'eleven.sqlite3')
-    old = initial()
+    old = without_sales_menus(initial())
     old['revision'] = 45
+    old['groups'][0]['items'] = [i for i in old['groups'][0]['items'] if i['id'] != 'categories']
     old['groups'][3]['items'] = [i for i in old['groups'][3]['items'] if i['id'] not in ('workboard','design-system')]
     group = old['groups'][1]
     group['visible'] = False
@@ -317,7 +345,100 @@ def test_eleven_menu_state_adds_design_system_after_moved_workboard(tmp_path):
     with store.transaction() as db:
         db.execute('INSERT INTO admin_navigation VALUES (1, ?)', (raw,))
     expected = deepcopy(old)
+    expected['groups'][0]['items'].insert(2, {'id': 'categories', 'visible': True})
     expected['groups'][1]['items'].insert(2, {'id':'design-system','visible':True})
-    assert store.get() == expected
+    assert_historic_upgrade(store.get(), expected)
     with store.transaction() as db:
         assert db.execute('SELECT state FROM admin_navigation').fetchone()[0] == raw
+
+
+def test_twelve_menu_state_adds_categories_after_relocated_hidden_catalog_until_saved(setup):
+    client, fresh, path = setup
+    store = AdminNavigationStore(path / 'admin-navigation.sqlite3')
+    old = without_sales_menus(initial())
+    old['revision'] = 52
+    operations, production, _, _ = old['groups']
+    operations['items'] = [i for i in operations['items'] if i['id'] not in {'catalog', 'categories'}]
+    production['id'] = 'custom-category-work'
+    production['label'] = '상품 분류'
+    production['visible'] = False
+    production['items'].insert(1, {'id': 'catalog', 'visible': False})
+    old['groups'].append({'id': 'empty', 'label': '빈 그룹', 'visible': False, 'items': []})
+    old['groups'].reverse()
+    raw = json.dumps(old, ensure_ascii=False)
+    with store.transaction() as db:
+        db.execute('INSERT INTO admin_navigation VALUES (1, ?)', (raw,))
+
+    expected = deepcopy(old)
+    expected['groups'][-2]['items'].insert(2, {'id': 'categories', 'visible': True})
+    upgraded = client.get(URL, headers=AUTH).json()
+    assert_historic_upgrade(upgraded, expected)
+    assert client.put(URL, headers=AUTH, json=old).status_code == 422
+    with store.transaction() as db:
+        assert db.execute('SELECT state FROM admin_navigation').fetchone()[0] == raw
+
+    response = client.put(URL, headers=AUTH, json=upgraded)
+    assert response.status_code == 200
+    assert response.json() == upgraded | {'revision': 53}
+    assert fresh().get(URL, headers=AUTH).json() == response.json()
+    with store.transaction() as db:
+        assert json.loads(db.execute('SELECT state FROM admin_navigation').fetchone()[0]) == response.json()
+
+
+def test_mixed_current_and_legacy_storage_is_rejected_as_corrupt(setup):
+    client, _, path = setup
+    store = AdminNavigationStore(path / 'admin-navigation.sqlite3')
+    mixed = without_sales_menus(initial())
+    mixed['groups'][0]['items'] = [i for i in mixed['groups'][0]['items'] if i['id'] != 'categories']
+    mixed['groups'][0]['items'].insert(2, {'id': 'categories', 'visible': True})
+    mixed['groups'][-1]['items'] = [i for i in mixed['groups'][-1]['items'] if i['id'] != 'design-system']
+    with store.transaction() as db:
+        db.execute('INSERT INTO admin_navigation VALUES (1, ?)', (json.dumps(mixed),))
+
+    assert client.get(URL, headers=AUTH).status_code == 503
+
+
+def test_thirteen_menu_state_adds_sales_operations_after_relocated_hidden_orders_until_saved(setup):
+    client, fresh, path = setup
+    store = AdminNavigationStore(path / 'admin-navigation.sqlite3')
+    old = without_sales_menus(initial())
+    old['revision'] = 58
+    operations, production, _, _ = old['groups']
+    operations['items'] = [item for item in operations['items'] if item['id'] != 'orders']
+    production['id'] = 'custom-fulfillment'
+    production['label'] = '판매 업무'
+    production['visible'] = False
+    production['items'].insert(1, {'id': 'orders', 'visible': False})
+    old['groups'].reverse()
+    raw = json.dumps(old, ensure_ascii=False)
+    with store.transaction() as db:
+        db.execute('INSERT INTO admin_navigation VALUES (1, ?)', (raw,))
+
+    expected = deepcopy(old)
+    expected['groups'][2]['items'][2:2] = [
+        {'id': 'sales-analysis', 'visible': True},
+        {'id': 'sales-channels', 'visible': True},
+    ]
+    assert client.get(URL, headers=AUTH).json() == expected
+    assert client.put(URL, headers=AUTH, json=old).status_code == 422
+    with store.transaction() as db:
+        assert db.execute('SELECT state FROM admin_navigation').fetchone()[0] == raw
+
+    response = client.put(URL, headers=AUTH, json=expected)
+    assert response.status_code == 200
+    assert response.json() == expected | {'revision': 59}
+    assert fresh().get(URL, headers=AUTH).json() == response.json()
+
+
+@pytest.mark.parametrize('menu_id', ['sales-analysis', 'sales-channels'])
+def test_partial_sales_navigation_is_invalid_on_read_and_write(setup, menu_id):
+    client, _, path = setup
+    value = without_sales_menus(initial())
+    value['groups'][0]['items'].append({'id': menu_id, 'visible': True})
+    assert client.put(URL, headers=AUTH, json=value).status_code == 422
+
+    store = AdminNavigationStore(path / 'admin-navigation.sqlite3')
+    with store.transaction() as db:
+        db.execute('INSERT INTO admin_navigation VALUES (1, ?)', (json.dumps(value),))
+
+    assert client.get(URL, headers=AUTH).status_code == 503

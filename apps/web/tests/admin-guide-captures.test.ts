@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { ADMIN_GUIDES } from '../src/lib/admin-guide.ts';
-import { GUIDE_CAPTURES } from '../src/lib/admin-guide-captures.ts';
+import { GUIDE_CAPTURES, PRODUCTION_GUIDE_CAPTURES } from '../src/lib/admin-guide-captures.ts';
 
 test('every workflow has a real private screenshot and every capture maps to a valid step', () => {
   for (const guide of ADMIN_GUIDES) assert.ok(Object.keys(GUIDE_CAPTURES).some(key => key.startsWith(`${guide.id}:`)), guide.id);
-  for (const [key, capture] of Object.entries(GUIDE_CAPTURES)) {
+  for (const [key, capture] of [...Object.entries(GUIDE_CAPTURES), ...Object.entries(PRODUCTION_GUIDE_CAPTURES)]) {
     const [id, index] = key.split(':');
     assert.ok(ADMIN_GUIDES.find(g => g.id === id)?.steps[Number(index)], key);
+    if (!capture) continue;
     assert.match(capture.file, /^[a-z0-9-]+\.jpg$/);
     const bytes = readFileSync(new URL(`../guide-assets/${capture.file}`, import.meta.url));
     assert.equal(bytes[0], 0xff); assert.equal(bytes[1], 0xd8);

@@ -3,6 +3,7 @@ import path from 'node:path';
 
 const nextConfig: NextConfig = {
   devIndicators: false,
+  ...(process.env.MALL_STANDALONE === '1' && {output: 'standalone'}),
   outputFileTracingRoot: path.join(__dirname, '../..'),
   outputFileTracingExcludes: {
     '/*': ['../../services/api/.env', '**/.env', '**/.env.*'],

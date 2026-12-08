@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -27,7 +28,7 @@ class ReviewInput(BaseModel):
 
 class ReviewCreate(ReviewInput):
     id: str
-    rating: int = Field(ge=1, le=5)
+    rating: float = Field(ge=0.5, le=5, multiple_of=0.5)
     body: str = Field(min_length=1, max_length=3000)
 
     @field_validator('id')
@@ -39,7 +40,7 @@ class ReviewCreate(ReviewInput):
 
 class ReviewUpdate(ReviewInput):
     version: int = Field(ge=0, le=2_147_483_647)
-    rating: int = Field(ge=1, le=5)
+    rating: float = Field(ge=0.5, le=5, multiple_of=0.5)
     body: str = Field(min_length=1, max_length=3000)
 
 
@@ -132,11 +133,11 @@ class ReviewStore:
             self.require_product(db,product_id,public=True)
             summary=review_summary(db,product_id)
             rows=db.execute('SELECT * FROM product_reviews WHERE product_id=? AND hidden=0 AND deleted=0 ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?',(product_id,page_size,(page-1)*page_size)).fetchall()
-            return {'reviews':[self.public_row(r) for r in rows],'total':summary['review_count'],'page':page,'page_size':page_size,'summary':summary,'can_write':False,'write_unavailable_reason':'purchase_verification_unavailable'}
+            return {'reviews':[self.public_row(r) for r in rows],'total':summary['review_count'],'page':page,'page_size':page_size,'summary':summary,'can_write':False,'write_unavailable_reason':'order_detail_required'}
 
     def create(self,product_id,body,request):
         customer,purchase=self.buyer(request,product_id)
-        fingerprint=hashlib.sha256(json.dumps({'product_id':product_id,'customer_id':customer.customer_id,**body.model_dump()},sort_keys=True).encode()).hexdigest()
+        fingerprint=hashlib.sha256(json.dumps({'product_id':product_id,'customer_id':customer.customer_id,**body.model_dump(), 'rating': int(body.rating) if body.rating.is_integer() else body.rating},sort_keys=True).encode()).hexdigest()
         with self.catalog.transaction() as db:
             self.require_product(db,product_id,public=True)
             existing=db.execute('SELECT * FROM product_reviews WHERE id=?',(body.id,)).fetchone()
@@ -213,3 +214,25 @@ def register_review_routes(app,store,require_admin):
     def admin_review(review_id:str): return store.admin_get(review_id)
     @app.put('/api/v1/admin/reviews/{review_id}',dependencies=[Depends(require_admin)])
     def moderate(review_id:str,body:ReviewModeration): return store.moderate(review_id,body)
+
+
+def migrate_half_star_reviews(db):
+    """Rebuild constrained rating atomically, preserving all rows and history."""
+    review_sql = db.execute("SELECT sql FROM sqlite_master WHERE name='product_reviews'").fetchone()[0]
+    history_sql = db.execute("SELECT sql FROM sqlite_master WHERE name='review_history'").fetchone()[0]
+    db.execute('CREATE TEMP TABLE preserved_review_history AS SELECT * FROM review_history')
+    db.execute('DROP TABLE review_history')
+    db.execute(re.sub(r'CREATE TABLE\s+[\"\[]?product_reviews[\"\]]?\s*\(', 'CREATE TABLE product_reviews_half(', review_sql, count=1).replace(
+        'rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5)',
+        'rating REAL NOT NULL CHECK(rating BETWEEN 0.5 AND 5 AND rating*2=CAST(rating*2 AS INTEGER))'))
+    db.execute('INSERT INTO product_reviews_half SELECT * FROM product_reviews')
+    db.execute('DROP TABLE product_reviews')
+    db.execute('ALTER TABLE product_reviews_half RENAME TO product_reviews')
+    db.execute('CREATE UNIQUE INDEX one_active_product_review ON product_reviews(product_id,customer_id) WHERE deleted=0')
+    db.execute('CREATE INDEX review_public_product ON product_reviews(product_id,hidden,deleted)')
+    db.execute(history_sql)
+    db.execute('INSERT INTO review_history SELECT * FROM preserved_review_history')
+    db.execute('DROP TABLE preserved_review_history')
+    if db.execute('PRAGMA foreign_key_check').fetchone():
+        raise ValueError('Review migration foreign key check failed')
+    db.execute('PRAGMA user_version=19')

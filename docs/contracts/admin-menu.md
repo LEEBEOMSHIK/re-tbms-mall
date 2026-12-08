@@ -3,13 +3,16 @@
 사용자 승인: 관리자 GNB 그룹화, 그룹 이름/순서·메뉴 배치/순서·그룹/메뉴 표시/숨김 관리. 범위 관리자만, 숨김은 권한 차단 아님. 그룹 접기/펼치기는 사이드바 로컬 UI 상태. 새 권한체계/고객 메뉴/외부 URL 없음.
 
 ## 단일 계약
-GET/PUT /api/v1/admin/navigation (기존 require_admin). 응답/PUT은 {revision: integer 0..9_007_199_254_740_990, groups: Group[1..8]}. Group={id: 영숫자_- 1..64, label: trim된 비공백 1..40, visible:boolean, items:Item[0..12]}. Item={id:MenuId,visible:boolean}. 모든 필드 strict, 추가필드 거부. group id 중복 금지, 12개 MenuId는 전체에 정확히 한번씩. 메뉴 삭제는 숨김으로 하고 그룹 삭제는 비어있는 그룹만 가능. revision 낙관잠금409, 성공+1, 쓰기 원자적, no-store. 요청 최대32KiB 서버/BFF 양쪽. 저장소 별도 .local/admin-navigation.sqlite3; create_app admin_navigation_path 주입 지원, catalog_path가 있으면 그 부모 아래 별도 파일. 기본값은 Python/TS에 동일한 4그룹. 영속화 이전 기본 revision0.
+GET/PUT /api/v1/admin/navigation (기존 require_admin). 응답/PUT은 {revision: integer 0..9_007_199_254_740_990, groups: Group[1..8]}. Group={id: 영숫자_- 1..64, label: trim된 비공백 1..40, visible:boolean, items:Item[0..15]}. Item={id:MenuId,visible:boolean}. 모든 필드 strict, 추가필드 거부. group id 중복 금지, 15개 MenuId는 전체에 정확히 한번씩. 메뉴 삭제는 숨김으로 하고 그룹 삭제는 비어있는 그룹만 가능. revision 낙관잠금409, 성공+1, 쓰기 원자적, no-store. 요청 최대32KiB 서버/BFF 양쪽. 저장소는 별도 .local/admin-navigation.sqlite3이다. create_app에서 admin_navigation_path를 주입할 수 있고 catalog_path가 있으면 그 부모에 별도 파일을 둔다. 기본값은 Python/TS에 동일한 4그룹. 영속화 이전 기본 revision0.
 
 MenuId→label→href:
 - home / 관리자 홈 / /admin
 - catalog / 상품 관리 / /admin/catalog
+- categories / 카테고리 관리 / /admin/categories
 - inventory / 재고 관리 / /admin/catalog/inventory
 - orders / 주문 관리 / /admin/orders
+- sales-analysis / 판매 분석 / /admin/sales-analysis
+- sales-channels / 판매 채널 관리 / /admin/sales-channels
 - factories / 공장 협업 / /admin/factories
 - designs / 의류 디자인 / /admin/designs
 - site / 사이트 관리 / /admin/site
@@ -19,7 +22,7 @@ MenuId→label→href:
 - workboard / 작업 보드 / /admin/workboard
 - design-system / 디자인 시스템 / /admin/design-system
 
-기본 그룹: operations/운영 [home,catalog,inventory,orders], production/제작·협업 [factories,designs], site-customer/사이트·고객 [site,reviews], project/프로젝트 [workboard,design-system,payment-preparation,carrier-preparation], 모두 visible=true.
+기본 그룹은 operations/운영 [home,catalog,categories,inventory,orders,sales-analysis,sales-channels], production/제작·협업 [factories,designs], site-customer/사이트·고객 [site,reviews], project/프로젝트 [workboard,design-system,payment-preparation,carrier-preparation]이며 모두 visible=true다.
 
 ## 프런트 계약 및 화면
 lib/admin-menu.ts: MenuId 및 상수 MENU_ITEMS(배열 {id,label,href}), DEFAULT_ADMIN_MENU={revision:0,groups}, parseAdminMenu(value) 엄격 검증, 타입 AdminMenuState, AdminMenuGroup, AdminMenuItem. 모듈 소유 frontend. Next BFF GET/PUT /api/admin/navigation: 기존 session/Origin 보호, 인증 토큰 클라이언트 노출 없음. 오류 401/409/413/422/503 구분.
@@ -42,4 +45,13 @@ payment-preparation / PG 도입 준비 / /admin/payment-preparation을 기본 �
 
 ## WB176 디자인 시스템
 
-기본 프로젝트 그룹의 작업 보드 다음에 `design-system`을 표시한다. 이전 설정에서 작업 보드가 다른 그룹으로 이동했으면 그 위치 바로 뒤에 디자인 시스템을 추가한다. 새 메뉴의 기본 표시는 켜짐이고, 그룹 숨김과 기존 모든 항목의 순서·표시 설정은 보존한다. WB171의 12개 설정은 구형 홈 진열 ID를 제거한 후 새 ID를 넣으며, 현재 12개와는 전체 ID 집합으로 구별한다. 8~11개 설정도 호환한다. GET은 원문과 revision을 유지하며 PUT에는 현재 12개 ID가 각각 한 번씩 필요하다.
+기본 프로젝트 그룹의 작업 보드 다음에 `design-system`을 표시한다. 이전 설정에서 작업 보드가 다른 그룹으로 이동했으면 그 위치 바로 뒤에 디자인 시스템을 추가한다. 새 메뉴의 기본 표시는 켜짐이고, 그룹 숨김과 기존 모든 항목의 순서·표시 설정은 보존한다. WB171의 12개 설정은 구형 홈 진열 ID를 제거한 후 새 ID를 넣으며, WB176의 12개 설정과는 전체 ID 집합으로 구별한다. 8~11개 설정도 호환한다. GET은 원문과 revision을 유지한다. WB176 당시 PUT에는 12개 ID가 각각 한 번씩 필요했다.
+
+## WB260 카테고리 관리
+categories는 /admin/categories에 연결한다. 기본 운영 그룹의 catalog 다음에 둔다. 등록·수정 등 기존 /admin/catalog/categories 및 /admin/catalog/sales-categories의 하위 URL도 categories를 활성화한다. 정확한 이전 12개 형식과 기존 레거시 입력은 GET에서 catalog 소속 그룹에서 바로 뒤에 새 visible 메뉴를 추가한다. 원문과 revision은 그대로 유지한다. WB260 당시 PUT은 13개 전체를 각각 한 번씩 요구했다.
+
+## WB263 판매 분석과 판매 채널 관리
+
+기본 운영 그룹에서 `orders` 바로 뒤에 `sales-analysis`, `sales-channels`를 차례로 표시한다. /admin/sales-analysis는 판매 분석 메뉴를 활성화한다. /admin/sales-channels와 그 등록·수정 URL은 판매 채널 관리 메뉴를 활성화한다.
+
+WB260의 정확한 13개 저장 형식과 기존 지원 형식은 GET에서 `orders`가 속한 그룹에 두 메뉴를 해당 순서로 추가한다. 새 항목은 둘 다 visible=true이며 기존 그룹·항목의 순서와 표시 설정, revision, 저장 원문을 보존한다. PUT은 현재 15개 ID가 각각 한 번씩 있어야 하며 이전 형식이나 신규 메뉴 중 하나만 포함한 요청은 422로 거부한다.

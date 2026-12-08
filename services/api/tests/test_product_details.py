@@ -8,7 +8,7 @@ from app.inventory import ProductCreate
 from test_inventory import setup, snapshot, AUTH, BASE
 from test_public_catalog import prepared, publish
 
-EMPTY = dict(material_info='', care_instructions='', measurement_note='', measurements=[])
+EMPTY = dict(included_items='', required_tools='', difficulty='', material_info='', care_instructions='', measurement_note='', measurements=[])
 DETAILS = dict(material_info=' 면 100% ', care_instructions=' 찬물 손세탁 ',
                measurement_note=' 단면 기준 ', measurements=[dict(size=' M ', label=' 가슴 ', value_cm=51.125)])
 BODY = dict(name='합성 상품', category_id='tops-tee', seasons=['SP'])
@@ -22,7 +22,7 @@ def test_details_roundtrip_omission_clear_and_atomic_conflict(setup):
     url = BASE + '/products/' + pid
     response = client.put(url, headers=AUTH, json=BODY | dict(version=version, details=DETAILS))
     assert response.status_code == 200
-    expected = dict(material_info='면 100%', care_instructions='찬물 손세탁', measurement_note='단면 기준',
+    expected = dict(included_items='', required_tools='', difficulty='', material_info='면 100%', care_instructions='찬물 손세탁', measurement_note='단면 기준',
                     measurements=[dict(size='M', label='가슴', value_cm=51.125)])
     assert response.json()['details'] == expected
     assert snapshot(make_client())['products'][0]['details'] == expected
@@ -76,7 +76,7 @@ def test_defaults_and_upper_bounds(setup):
     details = dict(material_info='x'*1000, care_instructions='x'*2000, measurement_note='x'*1000,
                    measurements=[dict(size='x'*40,label=str(i)+'x'*57,value_cm=500) for i in range(100)])
     response = client.post(BASE+'/products', headers=AUTH, json=BODY | dict(details=details))
-    assert response.status_code == 201 and response.json()['details'] == details
+    assert response.status_code == 201 and response.json()['details'] == EMPTY | details
 
 
 def test_schema16_backup_and_additive_migration(setup):
@@ -94,7 +94,7 @@ def test_schema16_backup_and_additive_migration(setup):
     assert after['products'][0]['details'] == EMPTY
     assert after == before
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 22
         assert [r[:-1] for r in db.execute('SELECT * FROM products')] == old['products']
         for table in ['skus','movements','product_publications','publication_history']:
             assert db.execute('SELECT * FROM '+table).fetchall() == old[table]

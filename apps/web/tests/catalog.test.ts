@@ -2,10 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSku,parseCatalog,parseProduct,parseMovement,catalogRequest,movementRequest,toggleSeason,internalNamePreview,categoryPath} from '../src/lib/catalog.ts';
 
-const categories=[{id:'tops',name:'상의',code:'TOP',parent_id:null,is_active:true,sort_order:0,version:0}];
+const categories=[{product_type:'apparel' as const,id:'tops',name:'상의',code:'TOP',parent_id:null,is_active:true,sort_order:0,version:0}];
 const season_options=[{code:'SP',label:'봄'},{code:'SU',label:'여름'},{code:'FA',label:'가을'},{code:'WI',label:'겨울'},{code:'ALL',label:'사계절'}];
 const product={id:'p1',name:'셔츠',internal_name:'TOP-000001',category_id:'tops',category:'상의',seasons:[],description:'',version:0};
 const sku={id:'s1',product_id:'p1',code:'SHIRT-W-M',color:'화이트',size:'M',reorder_point:2,on_hand:4,version:1};
+
+test('inventory separates payment holds and shipment allocations when validating sellable quantity',()=>{
+  const allocated={...sku,reserved_quantity:3,allocated_quantity:2,available_quantity:1};
+  assert.equal(parseSku(allocated).allocated_quantity,2);
+  assert.throws(()=>parseSku({...allocated,available_quantity:3}));
+  assert.throws(()=>parseSku({...allocated,allocated_quantity:4}));
+  assert.equal(parseSku({...sku,reserved_quantity:1,available_quantity:3}).allocated_quantity,undefined);
+});
 test('catalog parser accepts an empty local store and rejects broken SKU ownership',()=>{
   assert.deepEqual(parseCatalog({mode:'local',season_options,categories,products:[],skus:[],movements:[]}),{mode:'local',season_options,categories,products:[],skus:[],movements:[]});
   assert.throws(()=>parseCatalog({mode:'local',season_options,categories,products:[],skus:[sku],movements:[]}));

@@ -27,3 +27,4 @@ body:has(.dialog[open]) { overflow:hidden; }
   .dialog[open] { animation:arrive var(--shop-feedback); }
   @keyframes arrive { from { opacity:0; transform:translateY(.5rem); } }
 }
+.policyText{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}

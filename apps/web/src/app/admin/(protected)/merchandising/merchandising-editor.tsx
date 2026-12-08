@@ -3,6 +3,8 @@ import {useFeedbackFocus} from '@/components/ui/use-feedback-focus';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { moveItem, requestStorefront, type Storefront, type Section, type Failure } from '@/lib/storefront';
+import {SalesCategoryNav, useSalesCategories} from '@/components/sales-category-nav';
+import {inSalesCategory} from '@/lib/sales-categories';
 import {KeyFacts,ValueStatus} from '@/components/ui/key-facts';
 import { SaveResult } from '@/components/ui/save-result';
 import { FormChoice, FormLabel, FormRequiredHint, FormSelect } from '@/components/ui/form-controls';
@@ -39,8 +41,14 @@ export default function MerchandisingEditor({sectionId}:{sectionId?:string}){
     saving.current=false;setBusy(false);
   }
   const [productQuery,setProductQuery]=useState('');
+  const sales = useSalesCategories(true);
+  const [salesId, setSalesId] = useState('');
+  const group = sales.items.find(item => item.id === salesId);
   const query=productQuery.trim().toLocaleLowerCase();
-  const candidates=data?.products.filter(product=>(product.name+' '+product.color).toLocaleLowerCase().includes(query))??[];
+  const candidates=data?.products.filter(product => {
+    const inScope = !salesId || inSalesCategory(data.categories, group, product.category_id);
+    return inScope && (product.name + ' ' + product.color).toLocaleLowerCase().includes(query);
+  }) ?? [];
   const blocked=busy||failure==='auth'||failure==='conflict'||failure==='unavailable'||failure==='invalid-response';
   return <main id="main" className="admin-page merchandising-page">
     <div className="section-heading"><div><p className="eyebrow">MERCHANDISING</p><h1>{sectionId?'진열 섹션 수정':'진열 섹션 등록'}</h1></div><Link className="text-link" href="/admin/merchandising">진열 목록</Link></div>
@@ -56,10 +64,12 @@ export default function MerchandisingEditor({sectionId}:{sectionId?:string}){
         <section className="merchandising-panel" aria-labelledby="section-basics"><header className="merchandising-panel-heading"><h2 id="section-basics">섹션 정보</h2><FormRequiredHint/></header>
         <div className="merchandising-fields"><div className="ds-outlined-field"><FormLabel htmlFor="section-title" required>섹션 제목</FormLabel><input id="section-title" required maxLength={80} value={draft.title} onChange={e=>edit({title:e.target.value})}/></div><div className="ds-outlined-field"><FormLabel htmlFor="section-description" hint="선택">설명</FormLabel><input id="section-description" maxLength={200} value={draft.subtitle} onChange={e=>edit({subtitle:e.target.value})}/></div><div className="ds-outlined-field"><FormLabel htmlFor="section-kind">섹션 유형</FormLabel><FormSelect id="section-kind" value={draft.kind} onChange={kind=>edit({kind:kind as Section['kind']})} options={[{value:'category',label:'카테고리'},{value:'collection',label:'시즌 / 기획전'}]}/></div><div className="ds-outlined-field"><FormLabel htmlFor="section-position">진열 순서</FormLabel><FormSelect id="section-position" value={String(position)} onChange={value=>{setPosition(Number(value));setDirty(true);}} options={Array.from({length:data.sections.filter(s=>s.id!==draft.id).length+1},(_,i)=>({value:String(i),label:`${i+1}번째`}))}/></div></div>
         <div className="merchandising-visibility"><FormChoice id="section-enabled" label="쇼핑 홈에 공개" checked={draft.enabled} onChange={e=>edit({enabled:e.target.checked})}/><p>비공개로 저장하면 상품 구성을 유지한 채 홈에서 숨길 수 있습니다.</p></div></section>
-        <div className="merchandising-assortment"><section className="merchandising-panel merchandising-selection" aria-labelledby="section-products"><h2 id="section-products">노출할 등록 상품 선택 <span className="merchandising-selection-count">{draft.product_ids.length}개 선택</span></h2><p>게시 중이며 공개 조건을 충족한 상품만 고객에게 표시됩니다. 준비 중인 상품도 미리 선택할 수 있습니다.</p><FormLabel htmlFor="merchandising-product-search">상품 찾기</FormLabel>
+        <div className="merchandising-assortment"><section className="merchandising-panel merchandising-selection" aria-labelledby="section-products"><h2 id="section-products">노출할 등록 상품 선택 <span className="merchandising-selection-count">{draft.product_ids.length}개 선택</span></h2><p>게시 중이며 공개 조건을 충족한 상품만 고객에게 표시됩니다. 준비 중인 상품도 미리 선택할 수 있습니다.</p><SalesCategoryNav items={sales.items.filter(item => item.is_active)} value={salesId} onChange={setSalesId}/>
+          {sales.state === 'error' && <p role="alert">최상위 카테고리를 불러오지 못했습니다. <button type="button" onClick={sales.retry}>다시 조회</button></p>}
+          <FormLabel htmlFor="merchandising-product-search">상품 찾기</FormLabel>
           <input id="merchandising-product-search" type="search" placeholder="상품명 또는 색상" value={productQuery} onChange={e=>setProductQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault();}}/>
           <p className="merchandising-match-count" role="status">검색 결과 {candidates.length}개</p>
-          {!candidates.length&&<p>{query?'일치하는 상품이 없습니다. 상품명이나 색상을 바꿔 보세요.':'선택할 등록 상품이 없습니다.'}</p>}
+          {!candidates.length&&<p>{query||salesId?'선택한 조건에 맞는 상품이 없습니다.':'선택할 등록 상품이 없습니다.'}</p>}
           <div className="ds-choice-grid">{candidates.map(product=><FormChoice variant="row" key={product.id} id={`select-${product.id}`} label={product.name} caption={`${product.color} · ${product.publication_status==='published'?'게시 중':product.publication_status==='paused'?'게시 중지':'준비 중'}`} checked={draft.product_ids.includes(product.id)} onChange={e=>edit({product_ids:e.target.checked?[...draft.product_ids,product.id]:draft.product_ids.filter(id=>id!==product.id)})}/>)}</div></section>
         <section className="merchandising-panel" aria-labelledby="section-product-order"><h2 id="section-product-order">선택 상품 노출 순서</h2>{draft.product_ids.length===0?<p>상품을 선택하면 이곳에 진열 순서대로 표시됩니다.</p>:<ol className="merchandising-selected">{draft.product_ids.map((id,i)=>{const name=data.products.find(p=>p.id===id)?.name;return <li key={id}><span><b className="merchandising-item-number">{i+1}</b>{name}</span><div className="button-row"><button type="button" aria-label={`${name} 상품 위로`} disabled={i===0} onClick={()=>edit({product_ids:moveItem(draft.product_ids,i,-1)})}>↑ 위로</button><button type="button" aria-label={`${name} 상품 아래로`} disabled={i===draft.product_ids.length-1} onClick={()=>edit({product_ids:moveItem(draft.product_ids,i,1)})}>↓ 아래로</button><button type="button" aria-label={`${name} 선택 해제`} onClick={()=>edit({product_ids:draft.product_ids.filter(p=>p!==id)})}>선택 해제</button></div></li>;})}</ol>}</section></div>
         <div className="button-row merchandising-save-actions admin-save-bar"><button className="button" disabled={blocked||(!sectionId&&data.sections.length>=20&&!data.sections.some(s=>s.id===draft.id))}>{busy?'저장 중…':'진열 저장'}</button>{sectionId&&<button className="danger" type="button" disabled={blocked} onClick={()=>void save(true)}>섹션 삭제</button>}</div>{!sectionId&&data.sections.length>=20&&<p>최대 20개 섹션까지 등록할 수 있습니다.</p>}

@@ -9,7 +9,8 @@ test('order list pagination and safe login return retain route boundaries',()=>{
 
 test('status tone follows displayed terminal/payment/shipping precedence',async()=>{
  const {orderTone}=await import('../src/lib/sales-orders.ts');
- assert.equal(orderTone({...base,status:'expired',payment_status:'unknown'}),'stopped');
+ assert.equal(orderTone({...base,status:'expired',payment_status:'unknown'}),'attention');
+ assert.equal(orderLabel({...base,status:'cancelled',payment_status:'unknown'}),'결제 확인 중');
  assert.equal(orderTone({...base,status:'closed',payment_status:'unknown'}),'success');
  assert.equal(orderTone({...base,payment_status:'unknown'}),'attention');
  assert.equal(orderTone({...base,payment_status:'pending'}),'waiting');

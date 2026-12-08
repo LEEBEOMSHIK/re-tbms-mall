@@ -32,7 +32,7 @@ Google scope `openid profile email`; Kakao는 앱에서 동의한 기본 userinf
 customer에 선택 avatar_url(null 또는 HTTPS 공급자 CDN URL)을 추가. Google picture / Kakao kakao_account.profile.profile_image_url에서 읽으며 googleusercontent.com 및 kakaocdn.net 호스트/하위호스트만 허용한다. 계정정보 포함 URL·비표준 포트·fragment·제어문자는 거부. Kakao HTTP CDN URL은 HTTPS로 승격. customer_avatars 추가테이블에 URL만 저장하고 재로그인마다 갱신/미제공시삭제(null). 기존 세션에서도 갱신된 사진 조회 가능. 원본/토큰 저장 없음. BFF와 클라이언트도 안전URL 검증. 사진 로드 실패가 로그인 실패가 되지 않음.
 
 ## WB101 실연동 점검 보정 (2026-10-30)
-OAuth 취소·실패 재시도는 provider별 경로/10분/HttpOnly/SameSite=Lax 복귀쿠키로 허용된 상품·옵션·수량 주소를 보존한다. callback 성공/실패에서 flow와 복귀쿠키를 지운다. 복귀쿠키는 인증에 사용하지 않으며 읽을 때도 허용 경로로 제한한다.
+OAuth 취소·실패 재시도는 공급자별 경로에 `state`별 HttpOnly/SameSite=Lax 쿠키를 최대 10분간 둔다(WB273). 쿠키 하나에 흐름 토큰과 허용된 상품·옵션·수량 주소를 담는다. 콜백은 응답 `state`와 일치하는 요청만 읽고 정리한다. 신규 요청 실패나 상태 누락·불일치 콜백은 다른 요청의 쿠키를 지우지 않는다. 순차 시작 요청은 이전 쿠키를 확인해 오래된 요청부터 정리하고 최근 4개를 유지한다. 배포 당시 진행 중인 이전 형식은 새 요청을 시작하기 전까지 호환 처리한다. 복귀 주소는 인증에 사용하지 않고 읽을 때도 허용 경로로 제한한다.
 Next 카트 응답에 session_guard(SHA256의 cart-session: + 고엔트로피 세션 토큰 지문)를 추가하고 카트 변경 요청에 X-Cart-Session을 요구한다. 인증 자격이 아니며 실제 인증은 기존 HttpOnly 쿠키/Bearer를 따른다. 조회 당시와 현재 세션이 다르거나 guard가 없으면 API 변경 호출 전에409로 차단한다. UI의 재시도 payload는 당시 guard를 유지한다. 새 조회에서 guard 변경 시 이전 계정의 초안·완료 결과·pending을 제거한다. API 카트 업무계약/DB는 변경하지 않는다. 오래 열린 기존 UI는 새로고침 후 사용한다.
 
 ## WB196 선택 상품과 옵션 변경

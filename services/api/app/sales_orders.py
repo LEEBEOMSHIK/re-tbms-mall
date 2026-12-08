@@ -15,7 +15,14 @@ from fastapi import Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .customer import Mutation
 from .order_reservations import cancel_order, release_expired, reservation_detail
+from .order_stock import stock_allocation
 from .order_numbers import allocate_order_number
+from .sales_fulfillment import register_sales_fulfillment
+from .order_payment_recovery import payment_recovery_notice, register_payment_recovery
+from .order_cancellation import RefundCheck, cancellation_notice, paid_cancel_action, recheck_customer_refund, register_order_cancellation, request_paid_cancellation
+from .order_cancel_reviews import REVIEWS, latest_review
+from .order_reservations import installed
+from .return_settlement import refund_total
 
 OrderStatus = Literal['awaiting_payment', 'confirmed', 'closed', 'cancelled', 'expired']
 PaymentStatus = Literal['pending', 'succeeded', 'failed', 'cancelled', 'unknown']
@@ -130,9 +137,10 @@ def admin_search(*, status, search_field, q, date_from, date_to, payment_status,
 
 
 class SalesOrderStore:
-    def __init__(self, catalog, clock=epoch_time):
+    def __init__(self, catalog, clock=epoch_time, *, paid_cancel_enabled=False):
         self.catalog = catalog
         self.clock = clock
+        self.paid_cancel_enabled = paid_cancel_enabled
 
     @contextmanager
     def transaction(self):
@@ -166,11 +174,15 @@ class SalesOrderStore:
         label = lines[0]['product_name']
         if len(lines) > 1:
             label += f' 외 {len(lines) - 1}개 품목'
+        review = latest_review(db,row['id'])
         return {**{key: row[key] for key in SUMMARY_COLUMNS}, 'number': row['public_number'],
+                **({'cancel_review':review['state']} if review and review['state']!='accepted' else {}),
                 'is_demo': bool(row['is_demo']), 'item_count': sum(line['quantity'] for line in lines), 'summary': label}
 
-    def list(self, customer_id=None, *, limit=20, cursor=None, status=None, search=None):
+    def list(self, customer_id=None, *, limit=20, cursor=None, status=None, search=None, review_only=False):
         cursor_scope = search[2] if search is not None else status
+        if review_only:
+            cursor_scope = 'review:'+str(cursor_scope)
         point = decode_cursor(cursor, cursor_scope)
         clauses, params = [], []
         if customer_id is not None:
@@ -207,9 +219,13 @@ class SalesOrderStore:
         if point:
             clauses.append('(created_at,id)<(?,?)')
             params.extend(point)
+        if review_only:
+            clauses.append(f"EXISTS(SELECT 1 FROM {REVIEWS} r WHERE r.order_id=sales_orders.id AND r.state='pending')")
         where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
         with self.transaction() as db:
             release_expired(db, self.clock())
+            if review_only and not installed(db,REVIEWS):
+                return {'orders':[], 'next_cursor':None}
             if search is not None:
                 db.create_function('order_phone', 1, normalize_phone, deterministic=True)
                 db.create_function('order_utc', 1, utc_timestamp, deterministic=True)
@@ -240,14 +256,24 @@ class SalesOrderStore:
         shipping = db.execute('SELECT recipient,phone,postal_code,address,address_detail,memo FROM sales_order_shipping WHERE order_id=?', (order_id,)).fetchone()
         if shipping is None:
             raise HTTPException(503, 'Order shipping snapshot is incomplete.')
-        return {**self.summary(db, row), 'shipping': dict(shipping), **reservation_detail(db, order_id, now),
-                'lines': [dict(line) for line in db.execute('SELECT id,product_name,color,size,quantity,unit_price,line_total FROM sales_order_lines WHERE order_id=? ORDER BY position', (order_id,))],
-                'shipments': [dict(shipment) for shipment in db.execute('SELECT id,carrier,tracking_number,status,quantity FROM sales_order_shipments WHERE order_id=? ORDER BY rowid', (order_id,))],
+        summary = self.summary(db, row)
+        allocation = stock_allocation(db, order_id, summary['item_count']) if customer_id is None else {}
+        customer_action = paid_cancel_action(db,row,self.paid_cancel_enabled) if customer_id is not None else {}
+        refunded = refund_total(db,order_id)
+        if refunded > row['grand_total']:
+            raise HTTPException(503,'Confirmed return refunds exceed the original total.')
+        return {**summary, **allocation, 'shipping': dict(shipping), **reservation_detail(db, order_id, now),
+                **payment_recovery_notice(db, order_id), **cancellation_notice(db, order_id), **customer_action,
+                **({'return_refunded_amount':refunded} if refunded else {}),
+                'lines': [dict(line) for line in db.execute('SELECT l.id,l.product_name,l.color,l.size,l.quantity,l.unit_price,l.line_total,COALESCE(p.product_type,"apparel") AS product_type FROM sales_order_lines l LEFT JOIN skus s ON s.id=l.sku_id LEFT JOIN products p ON p.id=s.product_id WHERE l.order_id=? ORDER BY l.position', (order_id,))],
+                'shipments': [dict(shipment) for shipment in db.execute('''SELECT id,carrier,tracking_number,status,quantity
+                    FROM sales_order_shipments WHERE order_id=? AND (? OR status IN ('shipped','delivered')) ORDER BY rowid''',
+                    (order_id, customer_id is None))],
                 'events': [dict(event) for event in db.execute('SELECT id,label,at FROM sales_order_events WHERE order_id=? ORDER BY position', (order_id,))]}
 
 
-def register_sales_order_routes(app, catalog, customers, require_admin):
-    store = SalesOrderStore(catalog)
+def register_sales_order_routes(app, catalog, customers, require_admin, payment_provider=None):
+    store = SalesOrderStore(catalog, paid_cancel_enabled=payment_provider is not None)
 
     def no_cache(response: Response):
         response.headers['Cache-Control'] = 'no-store'
@@ -270,14 +296,25 @@ def register_sales_order_routes(app, catalog, customers, require_admin):
     def cancel_customer_order(order_id: str, body: CancelRequest, who=Depends(customer)):
         return cancel_order(store, order_id, who['id'], body.request_id)
 
+    @app.post('/api/v1/customer/sales-orders/{order_id}/paid-cancellation', dependencies=[Depends(no_cache)])
+    def cancel_paid_order(order_id: UUID, body: CancelRequest | RefundCheck, who=Depends(customer)):
+        if isinstance(body,RefundCheck):
+            return recheck_customer_refund(store,str(order_id),who['id'],payment_provider)
+        return request_paid_cancellation(store,str(order_id),who['id'],body.request_id,payment_provider)
+
     @app.get('/api/v1/admin/sales-orders', dependencies=[Depends(require_admin), Depends(no_cache)])
     def admin_orders(limit: int = Query(default=20, ge=1, le=50), cursor: str | None = Query(default=None, max_length=1024), status: OrderStatus | None = None,
                      search_field: SearchField = 'all', q: str = Query(default='', max_length=1000),
                      date_from: str | None = Query(default=None, max_length=10), date_to: str | None = Query(default=None, max_length=10),
-                     payment_status: PaymentStatus | None = None, fulfillment_status: FulfillmentStatus | None = None):
+                     payment_status: PaymentStatus | None = None, fulfillment_status: FulfillmentStatus | None = None,
+                     review_only: bool = False):
         search = admin_search(status=status, search_field=search_field, q=q, date_from=date_from, date_to=date_to, payment_status=payment_status, fulfillment_status=fulfillment_status)
-        return store.list(limit=limit, cursor=cursor, status=status, search=search)
+        return store.list(limit=limit, cursor=cursor, status=status, search=search, review_only=review_only)
 
     @app.get('/api/v1/admin/sales-orders/{order_id}', dependencies=[Depends(require_admin), Depends(no_cache)])
     def admin_order(order_id: str):
         return store.detail(order_id)
+
+    register_sales_fulfillment(app, store, require_admin)
+    register_payment_recovery(app, store, require_admin, payment_provider)
+    register_order_cancellation(app, store, require_admin, payment_provider)

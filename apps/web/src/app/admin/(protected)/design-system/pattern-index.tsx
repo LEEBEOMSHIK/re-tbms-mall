@@ -27,7 +27,7 @@ const groups = [
       sources: ['components/customer-login.tsx', 'components/customer-session.tsx', 'components/customer-cart.tsx'] },
     { name: '프로필·주소록·배송 필드', usage: '계정 요약·기본 배송지·주소 입력 및 우편번호 검색. 계정 데이터와 주소 검색 서비스가 필요하다.', href: '/account',
       sources: ['components/customer-account.tsx', 'components/customer-shipping-fields.tsx', 'components/korean-address-search.tsx'] },
-    { name: '주문서·배송 조건·합계', usage: '주문서 합성 미리보기를 연다. 실제 초안·배송 조건·결제 시작 버튼은 로그인과 본인 주문서가 필요하다.', href: '/checkout/preview',
+    { name: '주문서·배송 조건·합계', usage: '개발 환경에서는 합성 미리보기를 확인할 수 있다. 실제 주문서를 열려면 로그인하고 주문할 상품을 선택한다.', href: process.env.NODE_ENV === 'development' ? '/checkout/preview' : '/checkout',
       sources: ['app/checkout/preview/preview.tsx', 'components/live-checkout.tsx'] },
     { name: '내 주문서 목록', usage: '로그인한 고객이 저장한 주문서 초안을 열람한다. 구매 내역은 계정의 주문 목록에서 따로 조회한다.', href: '/orders',
       sources: ['app/orders/page.tsx', 'components/live-checkout.tsx'] },

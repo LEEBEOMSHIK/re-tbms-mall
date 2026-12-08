@@ -1,4 +1,4 @@
-import { getAdminSession } from '@/lib/admin-session';
+import { getAdminIdentity } from '@/lib/admin-session';
 import { readWorkboardSource } from '@/lib/workboard-server';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +11,9 @@ export async function GET() {
     'X-Content-Type-Options': 'nosniff',
     'X-Robots-Tag': 'noindex, nofollow',
   };
-  if (!await getAdminSession()) return new Response('관리자 로그인이 필요합니다.', {status:401,headers});
+  const session = await getAdminIdentity();
+  if (!session) return new Response('관리자 로그인이 필요합니다.', {status:401,headers});
+  if (session.identity.role !== 'owner' || session.identity.must_change_password) return new Response('접근 권한이 없습니다.', {status:403,headers});
   try {
     return new Response(await readWorkboardSource(), { headers });
   } catch {

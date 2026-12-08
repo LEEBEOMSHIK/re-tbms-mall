@@ -115,7 +115,7 @@ export function CustomerCart() {
               <div className={styles.photo}>{item.image?<Image unoptimized src={shopImage(item.image)} width={144} height={180} alt={item.name}/>:<span>이미지 준비 중</span>}</div>
               <div className={styles.copy}>
                 <h2>{item.product_id?<Link href={'/products/'+encodeURIComponent(item.product_id)}>{item.name}</Link>:item.name}</h2>
-                {item.product_id && <div className={styles.options}><ShoppingOption color={item.color} size={item.size}/>
+                {item.product_id && <div className={styles.options}><ShoppingOption productType={item.product_type} color={item.color} size={item.size}/>
                   <button className={styles.optionButton} aria-expanded={editing===item.sku_id} onClick={()=>setEditing(editing===item.sku_id?null:item.sku_id)}>옵션 변경</button></div>}
                 {item.effective_price!==null && <p className={styles.unit}>개당 {won(item.effective_price)}</p>}
                 {!item.available && <p className={styles.warning}>{item.available_quantity===0 && item.effective_price!==null?'품절':item.unavailable_reason} · 합계 제외</p>}

@@ -1,0 +1,13 @@
+.payment-recovery {max-width:800px}
+.payment-recovery .ds-save-result {margin-bottom:16px}
+.payment-recovery .sales-facts {grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:16px}
+.payment-recovery .sales-facts dd {margin:0;overflow-wrap:anywhere}
+.payment-recovery .admin-action {gap:8px}
+.payment-recovery-check {margin-top:12px}
+.payment-recovery .ds-save-result .payment-recovery-check {margin-top:0}
+.payment-recovery-feedback {border-color:var(--color-error)}
+@media(max-width:639px){
+  .payment-recovery .sales-facts {grid-template-columns:minmax(0,1fr) auto}
+  .payment-recovery .sales-facts > :last-child {grid-column:1/-1}
+  .payment-recovery-check {width:100%}
+}

@@ -31,7 +31,7 @@
 .dashboard-stock-preview-value{font-variant-numeric:tabular-nums;text-align:right;}
 .dashboard-stock-preview-value>strong{font-size:var(--text-lg);font-weight:750;}
 .dashboard-stock-healthy{margin-block:var(--space-4)}
-.dashboard-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+.dashboard-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media(max-width:1023px){.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:639px){.dashboard-live-metrics,.dashboard-metrics{grid-template-columns:1fr}.dashboard-stock-preview a{grid-template-columns:minmax(0,1fr) auto;gap:var(--space-3)}.dashboard-stock-preview-value{text-align:right}.dashboard-stock-preview a>span:last-child{justify-self:end}.dashboard-stock-refresh{width:100%}}
 
@@ -44,3 +44,23 @@
 @media(max-width:639px){.admin-workspace .dashboard-panel{padding:var(--space-4)}}
 
 .dashboard-refresh-status { min-height:1.5em; }
+
+.dashboard-receipts{margin-top:var(--space-6);padding-top:var(--space-4);border-top:1px solid var(--color-line)}
+.dashboard-receipts .dashboard-panel-heading{align-items:center;margin-bottom:var(--space-2)}
+.dashboard-receipts .dashboard-panel-heading a{font-size:var(--text-sm);min-height:44px;display:inline-flex;align-items:center;white-space:nowrap}
+.dashboard-receipt-list{list-style:none;padding:0;margin:0}
+.dashboard-receipt-list li{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(5ch,auto);gap:var(--space-4);align-items:center;padding-block:var(--space-3);border-bottom:1px solid var(--color-line);font-size:var(--text-sm)}
+.dashboard-receipt-list li>div{overflow-wrap:anywhere}
+.dashboard-receipt-list li a{font-weight:600;text-decoration:underline;text-underline-offset:.2em}
+.dashboard-receipt-list time{margin:0}
+.dashboard-receipt-quantity{font-variant-numeric:tabular-nums;text-align:right}
+@media(max-width:639px){
+  .dashboard-metrics{grid-template-columns:1fr}
+  .dashboard-receipt-list li{grid-template-columns:minmax(0,1fr) auto;gap:var(--space-1) var(--space-3)}
+  .dashboard-receipt-list time{grid-row:2}
+  .dashboard-receipt-quantity{grid-column:2;grid-row:1}
+}
+
+@media (max-width: 639px) {
+  .dashboard-live-stock > .dashboard-panel-heading { flex-wrap: wrap; }
+}

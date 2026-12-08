@@ -3,13 +3,16 @@ import {isCartSku,validSkuSelection,parseCheckoutEntry} from './checkout-selecti
 import {safeCustomerAvatar} from './customer-shopping.ts';
 export const CUSTOMER_COOKIE='tbms_customer_session';
 const SESSION_SECONDS=7*24*60*60;
+const OAUTH_SECONDS=600;
+const MAX_OAUTH_ATTEMPTS=4;
 type Provider='google'|'kakao';
 type Options={origin:string;apiBase:string;production?:boolean;fetcher?:typeof fetch};
 const providers:Provider[]=['google','kakao'];
 const secret=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9_-]{32,256}$/.test(value);
 export function safeCustomerReturn(value:unknown):string {
  if(typeof value!=='string'||value.length>2048||/[\\\x00-\x1f\x7f]/.test(value)||!value.startsWith('/')||value.startsWith('//'))return '/cart';
- try{const url=new URL(value,'https://local.invalid');if(url.origin!=='https://local.invalid'||!/^\/(?:cart|orders|account(?:\/(?:orders(?:\/[a-f0-9-]{36})?|claims(?:\/(?:new|[a-f0-9-]{36}))?|inquiries(?:\/(?:new|[a-f0-9-]{36}))?|profile|addresses(?:\/(?:new|[a-f0-9-]{36}\/edit))?))?|checkout(?:\/[A-Za-z0-9_-]+)?|products(?:\/[A-Za-z0-9_-]+)?)$/.test(url.pathname)||url.hash)return '/cart';
+ try{const url=new URL(value,'https://local.invalid');if(url.origin!=='https://local.invalid'||!/^\/(?:cart|orders|account(?:\/(?:orders(?:\/[a-f0-9-]{36}(?:\/reviews\/[a-f0-9-]{36})?)?|claims(?:\/(?:new|[a-f0-9-]{36}))?|inquiries(?:\/(?:new|[a-f0-9-]{36}))?|reviews|profile|addresses(?:\/(?:new|[a-f0-9-]{36}\/edit))?))?|checkout(?:\/[A-Za-z0-9_-]+)?|products(?:\/[A-Za-z0-9_-]+)?)$/.test(url.pathname)||url.hash)return '/cart';
+  if(/^\/account\/orders\/[a-f0-9-]{36}\/reviews\/[a-f0-9-]{36}$/.test(url.pathname)&&url.search==='?from=reviews')return url.pathname+url.search;
   if(url.searchParams.has('order_id')){
    if(!['/account/claims','/account/claims/new'].includes(url.pathname)||[...url.searchParams.keys()].some(key=>key!=='order_id')||url.searchParams.getAll('order_id').length!==1||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(url.searchParams.get('order_id')!))return '/cart';
    return url.pathname+url.search;
@@ -29,6 +32,9 @@ function cookie(request:Request,name:string):string|null {
  try{return decodeURIComponent(values[0].slice(name.length+1));}catch{return null;}
 }
 function setCookie(name:string,value:string,maxAge:number,path:string,production:boolean){return `${name}=${encodeURIComponent(value)}; Path=${path}; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${production?'; Secure':''}`;}
+function oauthCookieName(prefix:string,state:string){
+ return prefix+createHash('sha256').update(state).digest('hex').slice(0,32);
+}
 function reply(value:unknown,status=200){return Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
 function redirect(location:string,cookies:string[]=[]){const headers=new Headers({Location:location,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});cookies.forEach(c=>headers.append('Set-Cookie',c));return new Response(null,{status:303,headers});}
 const messages:Record<number,string>={401:'고객 로그인이 필요합니다.',403:'허용하지 않는 요청입니다.',404:'현재 이용할 수 없는 상품이나 옵션입니다.',409:'장바구니 또는 상품 상태가 바뀌었습니다. 최신 상태를 확인해 주세요.',422:'선택한 옵션과 수량을 확인해 주세요.',429:'요청이 많습니다. 잠시 후 다시 시도해 주세요.',503:'요청을 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.'};
@@ -72,27 +78,44 @@ export async function customerRoute(request:Request,path:string[],options:Option
  const fetcher=options.fetcher||fetch;
  const call=(route:string,token?:string,body?:unknown,verb=body===undefined?'GET':'POST')=>fetcher(options.apiBase.replace(/\/$/,'')+'/api/v1/customer'+route,{method:verb,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000),headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
  if(path.length===3&&path[0]==='oauth'&&providers.includes(path[1] as Provider)){
-  const provider=path[1] as Provider,flowName='tbms_customer_flow_'+provider,flowPath='/api/customer/oauth/'+provider;
-  const returnName='tbms_customer_return_'+provider;
-  const clear=setCookie(flowName,'',0,flowPath,production),clearReturn=setCookie(returnName,'',0,flowPath,production);
+  const provider=path[1] as Provider,flowPath='/api/customer/oauth/'+provider;
+  const legacyFlow='tbms_customer_flow_'+provider,legacyReturn='tbms_customer_return_'+provider;
+  const attemptPrefix=`tbms_customer_oauth_${provider}_`;
+  const cookieNames=(request.headers.get('cookie')||'').split(';').map(pair=>pair.trim().split('=',1)[0]);
+  const attempts=[...new Set(cookieNames.filter(name=>name.startsWith(attemptPrefix)&&/^[a-f0-9]{32}$/.test(name.slice(attemptPrefix.length))))];
+  const legacyCookies=[legacyFlow,legacyReturn].filter(name=>cookieNames.includes(name));
+  const clear=(name:string)=>setCookie(name,'',0,flowPath,production);
   const retry=(reason:string,target:unknown)=>origin+'/login?error='+reason+'&return_to='+encodeURIComponent(safeCustomerReturn(target));
   if(path[2]==='start'&&method==='POST'){
    let body;try{body=await readBody(request);}catch{return failure(422);}
    const returnTo=safeCustomerReturn(body.return_to);
-   try{const result=await call(`/oauth/${provider}/start`,undefined,{return_to:returnTo});if(!result.ok)return redirect(retry('unavailable',returnTo),[clear,clearReturn]);const data=await result.json();const target=new URL(data.authorization_url);
+   try{const result=await call(`/oauth/${provider}/start`,undefined,{return_to:returnTo});if(!result.ok)return redirect(retry('unavailable',returnTo));const data=await result.json();const target=new URL(data.authorization_url);
     const allowed=provider==='google'?'https://accounts.google.com/o/oauth2/v2/auth':'https://kauth.kakao.com/oauth/authorize';
-    if(target.origin+target.pathname!==allowed||target.username||target.password||target.hash||!secret(data.flow_token))throw Error('Invalid authorization response');
-    return redirect(target.href,[setCookie(flowName,data.flow_token,600,flowPath,production),setCookie(returnName,returnTo,600,flowPath,production)]);
-   }catch{return redirect(retry('unavailable',returnTo),[clear,clearReturn]);}
+    const state=target.searchParams.get('state');
+    if(target.origin+target.pathname!==allowed||target.username||target.password||target.hash||!secret(data.flow_token)||!secret(state)||target.searchParams.getAll('state').length!==1)throw Error('Invalid authorization response');
+    const name=oauthCookieName(attemptPrefix,state);
+    const payload=`${data.flow_token}.${Buffer.from(returnTo).toString('base64url')}`;
+    // Same-path browser cookies arrive in creation order. Keep the callback header bounded.
+    const stale=attempts.slice(0,Math.max(0,attempts.length-MAX_OAUTH_ATTEMPTS+1));
+    return redirect(target.href,[...legacyCookies.map(clear),...stale.map(clear),setCookie(name,payload,OAUTH_SECONDS,flowPath,production)]);
+   }catch{return redirect(retry('unavailable',returnTo));}
   }
   if(path[2]==='callback'&&method==='GET'){
-   const query=new URL(request.url).searchParams,flow=cookie(request,flowName),code=query.get('code'),state=query.get('state');
+   const query=new URL(request.url).searchParams,code=query.get('code'),state=query.get('state');
+   const attemptName=secret(state)&&query.getAll('state').length===1?oauthCookieName(attemptPrefix,state):null;
+   const payload=attemptName?cookie(request,attemptName):null;
+   const [attemptToken,encodedReturn]=payload?.split('.',2)??[];
+   // A page opened just before deployment can still complete its single legacy flow.
+   const useLegacy=attempts.length===0&&legacyCookies.length>0&&query.getAll('state').length<=1;
+   const flow=useLegacy?cookie(request,legacyFlow):attemptToken;
+   const returnTo=useLegacy?cookie(request,legacyReturn):encodedReturn&&Buffer.from(encodedReturn,'base64url').toString('utf8');
+   const cleared=useLegacy?legacyCookies.map(clear):attemptName&&attempts.includes(attemptName)?[clear(attemptName)]:[];
    const cancelled=query.get('error')==='access_denied';
-   const failed=()=>redirect(retry(cancelled?'cancelled':'oauth_failed',cookie(request,returnName)),[clear,clearReturn]);
+   const failed=()=>redirect(retry(cancelled?'cancelled':'oauth_failed',returnTo),cleared);
    if(query.has('error')||query.getAll('code').length!==1||query.getAll('state').length!==1||!code||code.length>4096||!state||state.length>256||!secret(flow))return failed();
    try{const result=await call(`/oauth/${provider}/finish`,undefined,{code,state,flow_token:flow});if(!result.ok)return failed();const data=await result.json();publicCustomer(data.customer);
     if(data.customer.provider!==provider||!secret(data.session_token)||!Number.isSafeInteger(data.expires_in)||data.expires_in<1||data.expires_in>SESSION_SECONDS)throw Error('Invalid session response');
-    return redirect(origin+safeCustomerReturn(data.return_to),[clear,clearReturn,setCookie(CUSTOMER_COOKIE,data.session_token,data.expires_in,'/',production)]);
+    return redirect(origin+safeCustomerReturn(data.return_to),[...cleared,setCookie(CUSTOMER_COOKIE,data.session_token,data.expires_in,'/',production)]);
    }catch{return failed();}
   }
   return failure(404);
@@ -111,6 +134,18 @@ export async function customerRoute(request:Request,path:string[],options:Option
   }
   const sessionGuard=createHash('sha256').update('cart-session:'+token).digest('hex');
   const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+  if(path.length===1&&path[0]==='reviews'&&method==='GET'){
+   const {parseMyReviews}=await import('./order-reviews.ts');const q=new URLSearchParams();for(const key of ['kind','page']){const v=new URL(request.url).searchParams.get(key);if(v)q.set(key,v)}
+   const result=await call('/reviews?'+q.toString(),token);if(!result.ok)return failure(result.status);return reply(parseMyReviews(await result.json()));
+  }
+  if(path[0]==='sales-orders'&&uuid.test(path[1]||'')&&path[2]==='reviews'&&((path.length===3&&method==='GET')||(path.length===4&&uuid.test(path[3])&&method==='PUT'))){
+   const {parseOrderReviews}=await import('./order-reviews.ts');let body:Record<string,unknown>|undefined;
+   if(method==='PUT'){if(request.headers.get('x-cart-session')!==sessionGuard)return failure(409);try{body=await readClaimBody(request,32768)}catch{return failure(422)}}
+   const result=await call('/'+path.join('/'),token,body,method);
+   if(!result.ok){const status=[401,403,404,409,422].includes(result.status)?result.status:503;return reply({error:status===401?'다시 로그인해 주세요.':status===403?'본인의 배송 완료 상품만 리뷰를 작성할 수 있어요.':status===404?'주문 상품을 찾을 수 없어요.':status===409?'리뷰 또는 주문 상태가 변경됐어요. 입력을 유지한 채 최신 내용을 확인해 주세요.':status===422?'별점과 리뷰 내용(1~3,000자)을 확인해 주세요.':'저장 결과를 확인하지 못했어요. 입력을 유지했어요.'},status)}
+   const data=parseOrderReviews(await result.json());if(data.order_id!==path[1]||(method==='PUT'&&!data.lines.some(l=>l.line_id===path[3]&&l.review?.id===body?.id)))return failure(503);
+   return reply({...data,session_guard:sessionGuard},result.status);
+  }
   if(path[0]==='inquiries'&&(path.length===1||(path.length===2&&uuid.test(path[1])))&&(method==='GET'||(method==='PUT'&&path.length===2))){
    const {parseInquiry,parseInquiryList}=await import('./inquiries.ts');let body:Record<string,unknown>|undefined;
    if(method==='PUT'){if(request.headers.get('x-cart-session')!==sessionGuard)return failure(409);try{body=await readClaimBody(request,32768)}catch{return failure(422)}}
@@ -138,14 +173,17 @@ export async function customerRoute(request:Request,path:string[],options:Option
    const detail=parseClaimDetail(raw);if(path.length===2&&detail.id!==path[1])return failure(503);
    return reply({...detail,session_guard:sessionGuard},result.status);
   }
-  if(path[0]==='sales-orders'&&path.length===3&&uuid.test(path[1])&&path[2]==='cancel'&&method==='POST'){
+  if(path[0]==='sales-orders'&&path.length===3&&uuid.test(path[1])&&['cancel','paid-cancellation'].includes(path[2])&&method==='POST'){
    if(request.headers.get('x-cart-session')!==sessionGuard)return failure(409);
    let body;try{body=await readBody(request);}catch{return failure(422);}
-   if(Object.keys(body).length!==1||typeof body.request_id!=='string'||!uuid.test(body.request_id))return failure(422);
-   const result=await call('/'+path.join('/'),token,{request_id:body.request_id});if(!result.ok)return failure(result.status);
+   const checkRefund=path[2]==='paid-cancellation'&&body.action==='check';
+   if(Object.keys(body).length!==1||(!checkRefund&&(typeof body.request_id!=='string'||!uuid.test(body.request_id))))return failure(422);
+   const result=await call('/'+path.join('/'),token,checkRefund?{action:'check'}:{request_id:body.request_id});if(!result.ok)return failure(result.status);
    const {parseOrderDetail}=await import('./sales-orders.ts');
    const order=parseOrderDetail(await result.json());
-   if(order.id!==path[1]||!['cancelled','expired'].includes(order.status))return failure(503);
+   const outcome=path[2]==='cancel'?['cancelled','expired'].includes(order.status):
+    !!order.cancellation||(!checkRefund&&(order.cancel_review==='pending'||order.cancel_review==='dismissed'));
+   if(order.id!==path[1]||!outcome)return failure(503);
    return reply({...order,session_guard:sessionGuard});
   }
   if(path[0]==='sales-orders'&&method==='GET'&&(path.length===1||(path.length===2&&/^[a-f0-9-]{36}$/.test(path[1])))){
@@ -155,9 +193,11 @@ export async function customerRoute(request:Request,path:string[],options:Option
   const isCart=path.length===1&&path[0]==='cart'&&method==='GET';
   const isItem=path.length===3&&path[0]==='cart'&&path[1]==='items'&&/^[A-Za-z0-9_-]{1,128}$/.test(path[2])&&['PUT','DELETE'].includes(method);
   const cartAction=path.length===2&&path[0]==='cart'&&method==='POST'&&['change-option','remove-selection'].includes(path[1]);
+  const checkoutChild=path[0]==='checkouts'&&path.length===3&&uuid.test(path[1]);
+  const isPolicyNotice=checkoutChild&&path[2]==='policy-notice'&&method==='GET';
   const isCheckout=path[0]==='checkouts'&&((path.length===1&&['GET','POST'].includes(method))||(path.length===2&&/^[a-f0-9-]{36}$/.test(path[1])&&['GET','PUT'].includes(method))||(path.length===3&&/^[a-f0-9-]{36}$/.test(path[1])&&path[2]==='payment'&&method==='POST'));
   const isAccount=(path.length===1&&path[0]==='account'&&['GET','PUT'].includes(method))||(path[0]==='addresses'&&((path.length===1&&method==='POST')||(path.length===2&&/^[a-f0-9-]{36}$/.test(path[1])&&['PUT','DELETE'].includes(method))));
-  if(!isCart&&!isItem&&!cartAction&&!isCheckout&&!isAccount)return failure(404);
+  if(!isCart&&!isItem&&!cartAction&&!isCheckout&&!isAccount&&!isPolicyNotice)return failure(404);
   let body:Record<string,unknown>|undefined;
   if(method!=='GET'){
    if(request.headers.get('x-cart-session')!==sessionGuard)return failure(409);
@@ -173,8 +213,21 @@ export async function customerRoute(request:Request,path:string[],options:Option
       !validSkuSelection(body.sku_ids)||!Number.isSafeInteger(body.cart_version)||Number(body.cart_version)<0||
       typeof body.request_id!=='string'||!uuid.test(body.request_id)))return failure(422);
   }
-  const result=await call('/'+path.join('/'),token,body,method);if(!result.ok)return failure(result.status);
+  const result=await call('/'+path.join('/'),token,body,method);
+  if(!result.ok){
+   if(isCheckout&&path[2]==='payment'&&result.status===409){
+    const error=await result.json().catch(()=>null);
+    if(error?.detail?.code==='checkout_policy_changed'){
+     return reply({error:'최신 주문 전 안내를 다시 확인해 주세요.',code:'checkout_policy_changed'},409);
+    }
+   }
+   return failure(result.status);
+  }
   const cart=await result.json();
+  if(isPolicyNotice){
+   const {parseCheckoutPolicyNotices}=await import('./shop-information.ts');
+   return reply({items:parseCheckoutPolicyNotices(cart),session_guard:sessionGuard});
+  }
   if(isCheckout && path[2]==='payment'){
    const {parseOrderDetail}=await import('./sales-orders.ts');
    return reply(parseOrderDetail(cart),result.status);

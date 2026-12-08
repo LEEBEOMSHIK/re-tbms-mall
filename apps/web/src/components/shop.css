@@ -41,3 +41,10 @@
 .shop-size-option.is-soldout .product-size-badge{text-decoration:line-through;color:var(--color-secondary);border-style:dashed}.shop-option-soldout-label{font-size:.6875rem;color:var(--color-secondary)}
 .shop-detail .shop-option-group .shop-color-option:focus-visible,.shop-detail .shop-option-group .shop-size-option:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
 .shop-results-heading p[tabindex]{scroll-margin-top:var(--space-6)}
+
+/* Non-apparel designs use labelled controls without a misleading colour chip. */
+.shop-detail .shop-option-group .shop-design-option{min-height:44px;padding:10px 16px;border:1px solid var(--color-line);border-radius:var(--ui-control-radius);background:var(--color-surface);color:var(--color-text);max-width:100%;overflow-wrap:anywhere}
+.shop-detail .shop-option-group .shop-design-option[aria-pressed=true]{background:var(--color-text);color:var(--color-surface);border-color:var(--color-text);font-weight:700}
+.shop-detail .shop-option-group .shop-design-option:focus-visible{outline:2px solid var(--color-focus);outline-offset:3px}
+
+.customer-sales-menu{display:flex;gap:12px;flex-wrap:wrap;padding:12px var(--page-gutter,24px);border-bottom:1px solid var(--color-border)}.customer-sales-menu:empty{display:none}.customer-sales-menu a{padding:10px 14px;display:flex;gap:12px;align-items:center;border-radius:12px}.customer-sales-menu a:hover{background:var(--color-surface)}@media(max-width:800px){.customer-sales-menu{display:none}}

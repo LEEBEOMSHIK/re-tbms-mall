@@ -1,0 +1,11 @@
+.shipment-editor {max-width:800px}
+.shipment-editor .sales-panel {margin-bottom:16px}
+.shipment-editor .ds-save-result {margin-bottom:16px}
+.shipment-editor .shipment-record dd {margin:0;overflow-wrap:anywhere}
+.shipment-editor .shipment-stock-facts {grid-template-columns:minmax(0,1.4fr) repeat(3,minmax(0,1fr))}
+.shipment-editor .shipment-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;border:0;padding:0;margin:16px 0}
+.shipment-editor .shipment-form input {width:100%;min-width:0}
+.shipment-editor .shipment-form>.admin-action {margin-top:16px}
+.shipment-editor .shipment-feedback {border-color:var(--color-error)}
+.shipment-editor .admin-action {min-height:44px;gap:8px}
+@media(max-width:639px){.shipment-editor .shipment-fields{grid-template-columns:1fr}.shipment-editor .shipment-form>.admin-action{width:100%}.shipment-editor .sales-facts{grid-template-columns:minmax(0,1fr) auto}.shipment-editor .sales-facts>div:first-child,.shipment-editor .shipment-stock-facts>div:last-child{grid-column:1/-1}}

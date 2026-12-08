@@ -50,7 +50,7 @@ export function CustomerOrderClaims({order}: {order: OrderDetail}) {
       : claims.length > 0 && <section className="sales-claim-progress" aria-label="이 주문의 신청 현황">
         <h3>이 주문의 신청 현황</h3>
         <ul>{claims.map(claim => <li key={claim.id}><Link href={'/account/claims/' + claim.id}>
-          <div><strong>{claimKinds[claim.kind]} · {claim.quantity}개</strong><span>{claim.product_name} · {claim.color} / {productSizeLabel(claim.size)}</span></div>
+          <div><strong>{claimKinds[claim.kind]} · {claim.quantity}개</strong><span>{claim.product_name} · {claim.color} / {productSizeLabel(claim.size,claim.product_type)}</span></div>
           <span className="sales-claim-status">{claimStatuses[claim.status]}<span aria-hidden="true">→</span></span>
         </Link></li>)}</ul>
         {next && <Link className="sales-claim-more" href={'/account/claims?order_id=' + order.id}>이 주문의 신청 더 보기 →</Link>}

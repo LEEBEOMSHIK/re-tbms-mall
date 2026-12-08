@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {DEFAULT_ADMIN_MENU,MENU_ITEMS,moveMenuItem,parseAdminMenu,visibleMenuCount} from '../src/lib/admin-menu.ts';
 const fresh=()=>structuredClone(DEFAULT_ADMIN_MENU);
 test('defaults cover fixed routes once and visibility respects group and item independently',()=>{
-  const state=parseAdminMenu(fresh());assert.equal(state.groups.length,4);assert.equal(visibleMenuCount(state.groups),12);
+  const state=parseAdminMenu(fresh());assert.equal(state.groups.length,4);assert.equal(visibleMenuCount(state.groups),15);
+  assert.deepEqual(state.groups[0].items.map(item=>item.id),['home','catalog','categories','inventory','orders','sales-analysis','sales-channels']);
   state.groups[0].visible=false;assert.equal(visibleMenuCount(state.groups),8);assert.equal(state.groups[0].items.every(i=>i.visible),true);
   state.groups.forEach(g=>g.visible=false);assert.equal(visibleMenuCount(state.groups),0);
   assert.equal(MENU_ITEMS.some(i=>String(i.href)==='/admin/navigation'),false);
@@ -33,4 +34,16 @@ test('moving menu preserves visibility and identities without mutating source; e
   const empty=s.groups[3].items.reduce((groups,item)=>moveMenuItem(groups,item.id,'operations'),s.groups);assert.equal(empty[3].items.length,0);assert.doesNotThrow(()=>parseAdminMenu({...s,groups:empty}));
 });
 
-test('twelve menus can be placed in a single group',()=>{const s=fresh();s.groups=[{id:'all',label:'전체',visible:true,items:s.groups.flatMap(g=>g.items)}];assert.equal(parseAdminMenu(s).groups[0].items.length,12);assert.equal(MENU_ITEMS.find(i=>i.id==='orders')?.href,'/admin/orders');});
+test('fifteen menus can be placed in a single group',()=>{
+  const state=fresh();
+  state.groups=[{id:'all',label:'전체',visible:true,items:state.groups.flatMap(group=>group.items)}];
+  assert.equal(parseAdminMenu(state).groups[0].items.length,15);
+  assert.equal(MENU_ITEMS.find(item=>item.id==='orders')?.href,'/admin/orders');
+});
+
+test('sales menus link to their own operations screens',()=>{
+  assert.deepEqual(MENU_ITEMS.filter(item=>item.id.startsWith('sales-')),[
+    {id:'sales-analysis',label:'판매 분석',href:'/admin/sales-analysis'},
+    {id:'sales-channels',label:'판매 채널 관리',href:'/admin/sales-channels'},
+  ]);
+});

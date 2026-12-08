@@ -61,7 +61,7 @@ def test_physical_conversion_preserves_inspection_and_cannot_withdraw(orders,ori
     claim=c.post(PUBLIC,headers=auth,json=body|{'kind':'exchange','target_sku_id':sku['id']}).json(); cid=claim['id']
     for version,name in [(1,'review'),(2,'approve_collection'),(3,'receive')]:
         assert action(c,cid,AUTH,version,name).status_code==200
-    assert action(c,cid,AUTH,4,'queue_exchange').status_code==409
+    assert action(c,cid,AUTH,4,'queue_exchange').status_code==403  # Shared key cannot allocate exchange stock.
     version=4
     if origin=='inspected':
         assert action(c,cid,AUTH,version,'inspect').status_code==200

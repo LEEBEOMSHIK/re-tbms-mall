@@ -15,11 +15,57 @@ test('claim parsers strip private fields from detail and summary lists',()=>{
  const page=parseClaims({claims:[detail],next_cursor:null,internal_token:token});
  assert.equal('shipping' in page.claims[0],false);assert.equal('photos' in page.claims[0],false);assert.equal('description' in page.claims[0],false);
 });
+test('a completed return refund shows only the confirmed amount',()=>{
+ const refund={...detail,kind:'return',status:'refunded',target_sku_id:null,target_color:null,target_size:null,customer_actions:[],admin_actions:[],refund_amount:12000};
+ assert.equal(parseClaimDetail(refund).refund_amount,12000);
+ for(const patch of [{refund_amount:null},{refund_amount:-1},{refund_amount:1.5},{kind:'exchange'},{admin_actions:['queue_refund']}])assert.throws(()=>parseClaimDetail({...refund,...patch}));
+ assert.throws(()=>parseClaimDetail({...detail,refund_amount:12000}));
+});
+test('return settlement preserves the recorded quantity and reconciled refund',()=>{
+ const pending={...detail,kind:'return',status:'refund_pending',target_sku_id:null,target_color:null,target_size:null,customer_actions:[],admin_actions:['check_refund'],refund_expected_amount:12000,inspection:{saleable_quantity:1,restocked_quantity:1}};
+ assert.deepEqual(parseClaimDetail(pending).inspection,pending.inspection);
+ assert.equal(parseClaimDetail(pending).refund_expected_amount,12000);
+ assert.equal(parseClaimDetail(pending).refund_amount,undefined);
+ for(const inspection of [{saleable_quantity:2,restocked_quantity:2},{saleable_quantity:1,restocked_quantity:2},{saleable_quantity:-1,restocked_quantity:0}]){
+  assert.throws(()=>parseClaimDetail({...pending,inspection}));
+ }
+ const completed={...pending,status:'refunded',admin_actions:[],refund_amount:12000};
+ assert.equal(parseClaimDetail(completed).refund_amount,12000);
+ assert.throws(()=>parseClaimDetail({...completed,refund_amount:12001}));
+});
 test('claim parsers reject malformed state, quantity, identifiers, arrays and photo schemes',()=>{
  for(const patch of [{status:'completed'},{quantity:0},{quantity:1.5},{version:0},{id:'private'},{photos:Array(4).fill(detail.photos[0])},{photos:['https://private.test/photo']},{photos:['data:image/svg+xml;base64,YQ==']},{customer_actions:['refund_everything']}])assert.throws(()=>parseClaimDetail({...detail,...patch}));
  const max='data:image/jpeg;base64,'+Buffer.alloc(2*1024*1024).toString('base64');assert.equal(parseClaimPhoto(max),max);
  assert.throws(()=>parseClaimPhoto('data:image/jpeg;base64,'+Buffer.alloc(2*1024*1024+1).toString('base64')));
  assert.throws(()=>parseClaims({claims:Array(51).fill(summary),next_cursor:null}));
+});
+test('exchange fulfillment distinguishes freight, allocation and carrier handoff',()=>{
+ const pending={...detail,status:'exchange_pending',admin_actions:['check_exchange_fee'],exchange:{fee_amount:6000,fee_status:'awaiting',carrier:null,tracking_number:null,shipped_at:null}};
+ assert.deepEqual(parseClaimDetail(pending).exchange,pending.exchange);
+ assert.throws(()=>parseClaimDetail({...pending,status:'exchange_shipped'}));
+ assert.throws(()=>parseClaimDetail({...pending,exchange:{...pending.exchange,fee_amount:0}}));
+ const exchange={...pending.exchange,fee_status:'confirmed',carrier:'합성 택배',tracking_number:'000303',shipped_at:summary.updated_at};
+ const shipped={...pending,status:'exchange_shipped',admin_actions:[],exchange:{...exchange,fee_ref:'private-ref'}};
+ assert.deepEqual(parseClaimDetail(shipped).exchange,exchange);
+ assert.throws(()=>parseClaimDetail({...shipped,exchange:{...exchange,tracking_number:'bad value'}}));
+ assert.throws(()=>parseClaimDetail({...shipped,exchange:{...exchange,fee_status:'awaiting'}}));
+});
+test('combined return DTO checks the shared refund and preserves its item subtotal',()=>{
+ const freight={goods_amount:24000,pickup_fee:3000,initial_shipping_fee:3000,net_amount:18000,claim_count:2,claim_goods_amount:12000};
+ const pending={...detail,kind:'return',status:'refund_pending',target_sku_id:null,target_color:null,target_size:null,customer_actions:[],admin_actions:['check_refund'],refund_expected_amount:18000,return_freight:{...freight,private:'unused'}};
+ assert.deepEqual(parseClaimDetail(pending).return_freight,freight);
+ assert.throws(()=>parseClaimDetail({...pending,return_freight:{...freight,pickup_fee:6000}}));
+ assert.throws(()=>parseClaimDetail({...pending,refund_expected_amount:18001}));
+ assert.throws(()=>parseClaimDetail({...pending,return_freight:{...freight,claim_count:1}}));
+});
+test('refund check amounts preserve mismatch evidence only for an expected transaction',()=>{
+ const pending={...detail,kind:'return',status:'refund_pending',target_sku_id:null,target_color:null,target_size:null,customer_actions:[],admin_actions:['check_refund'],refund_expected_amount:21000};
+ const check={id,outcome:'amount_mismatch',checked_at:summary.updated_at,expected_amount:21000,reported_amount:21001};
+ assert.deepEqual(parseClaimDetail({...pending,refund_checks:[{...check,provider_key:'private'}]}).refund_checks,[check]);
+ assert.throws(()=>parseClaimDetail({...pending,refund_checks:[{...check,outcome:'waiting'}]}));
+ assert.throws(()=>parseClaimDetail({...pending,refund_checks:[{...check,reported_amount:21000}]}));
+ assert.throws(()=>parseClaimDetail({...pending,return_freight_hold:'region_unverified'}));
+ assert.equal(parseClaimDetail({...pending,refund_expected_amount:undefined,return_freight_hold:'pickup_scope'}).return_freight_hold,'pickup_scope');
 });
 test('claim detail retains target option snapshot and inspected conversion origin',()=>{
  const parsed=parseClaimDetail({...detail,status:'inspected',customer_actions:[],admin_actions:['queue_exchange','request_conversion']});

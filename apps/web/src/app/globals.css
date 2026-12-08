@@ -62,3 +62,5 @@
 /* Keep the page width when a modal locks scrolling and hides classic scrollbars. */
 html { scrollbar-gutter: stable; }
 dialog { background: var(--color-surface); color: var(--color-text); }
+
+.my-review-account-nav{display:flex;gap:12px;flex-wrap:wrap;margin:20px 0}.my-review-account-nav a{display:inline-flex;align-items:center;min-height:44px;padding:8px 16px;border:1px solid var(--color-border);border-radius:var(--radius-control);text-decoration:none}

@@ -23,7 +23,7 @@ export function CustomerLogin(){
    <header className="customer-login-heading">
     <p className="customer-login-brand"><BrandLogo/><span>TAG A NEW POSSIBILITY</span></p>
     <h1 id="customer-login-title">반가워요</h1>
-    <p>로그인하고 마음에 드는 옷을<br/>나만의 장바구니에 담아보세요.</p>
+    <p>로그인하고 마음에 드는 상품을<br/>나만의 장바구니에 담아보세요.</p>
    </header>
    {params.has('error')&&<div className="customer-login-notice" role="alert"><strong>로그인을 완료하지 못했어요</strong><p>취소했거나 연결에 문제가 있을 수 있어요. 아래에서 다시 시도해 주세요.</p></div>}
    {error?<div className="customer-login-notice" role="alert">로그인 방법을 불러오지 못했어요. 잠시 후 다시 확인해 주세요.</div>:!providers?<p className="customer-login-status" role="status">로그인 방법을 확인하고 있어요.</p>:<div className="customer-providers" aria-label="소셜 로그인">

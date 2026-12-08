@@ -1,0 +1,14 @@
+.order-cancellation-editor {max-width:800px}
+.order-cancellation-editor .sales-facts {grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:16px}
+.order-cancellation-editor .sales-facts dd {margin:0;overflow-wrap:anywhere}
+.order-cancellation-editor .admin-action {gap:8px}
+.order-cancellation-editor form {max-width:360px;display:grid;gap:10px;margin-top:16px}
+.order-cancellation-editor form button {justify-self:start;margin-top:4px}
+.order-cancellation-editor select {min-height:44px;padding:8px 12px;border:1px solid var(--color-line);border-radius:6px;background:var(--color-surface);color:var(--color-text);font:inherit}
+.order-cancellation-editor select:focus-visible {outline:2px solid var(--color-focus);outline-offset:2px}
+.order-cancellation-feedback {border-color:var(--color-error)}
+@media(max-width:639px){
+  .order-cancellation-editor .sales-facts {grid-template-columns:minmax(0,1fr) auto}
+  .order-cancellation-editor .sales-facts > :last-child {grid-column:1/-1}
+  .order-cancellation-editor form button {width:100%}
+}

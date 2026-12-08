@@ -75,3 +75,48 @@ def test_storage_failure_is_not_zero_or_sample(setup):
     with sqlite3.connect(path) as db:
         db.execute('PRAGMA user_version=999')
     assert client.get(BASE + '/inventory/overview', headers=AUTH).status_code == 503
+
+
+def test_overview_category_filter_uses_managed_hierarchy(setup):
+    client,_,_=setup
+    item=sku(client)
+    category=snapshot(client)['products'][0]['category_id']
+    categories=snapshot(client)['categories']
+    parent=next(c['parent_id'] for c in categories if c['id']==category)
+    for selected in [category,parent]:
+        response=client.get(BASE+'/inventory/overview',params={'category':selected},headers=AUTH)
+        assert response.status_code==200
+        assert response.json()['option_count']==1
+        assert response.json()['low_stock_preview'][0]['id']==item['id']
+    empty=client.get(BASE+'/inventory/overview?category=diy-kit',headers=AUTH).json()
+    assert empty['option_count']==0 and empty['low_stock_preview']==[]
+    assert client.get(BASE+'/inventory/overview?category=missing',headers=AUTH).status_code==422
+
+
+def test_recent_receipts_follow_sales_category_and_exclude_adjustments(setup):
+    client, _, _ = setup
+    item = sku(client)
+    detailed = snapshot(client)['products'][0]['category_id']
+    root = next(c['parent_id'] for c in snapshot(client)['categories'] if c['id'] == detailed)
+    matching = client.post(BASE + '/sales-categories', headers=AUTH, json={
+        'name': 'Matched category', 'sort_order': 0, 'is_active': True, 'root_category_ids': [root],
+    }).json()
+    empty = client.post(BASE + '/sales-categories', headers=AUTH, json={
+        'name': 'Empty category', 'sort_order': 1, 'is_active': True, 'root_category_ids': [],
+    }).json()
+    supplier = client.post(BASE + '/suppliers', headers=AUTH, json={'name': 'Receipt Test', 'is_active': True}).json()
+    receipt_ids = []
+    for version in range(7):
+        move = client.post(BASE + '/inventory/movements', headers=AUTH, json={
+            'sku_id': item['id'], 'request_id': str(uuid4()), 'version': version, 'delta': 1,
+            'reason_code': 'receipt' if version < 6 else 'adjust_in',
+            **({'supplier_id': supplier['id']} if version < 6 else {}),
+        })
+        assert move.status_code == 200, move.text
+        if version < 6:
+            receipt_ids.append(move.json()['id'])
+    for category in ['', matching['id']]:
+        rows = client.get(BASE + '/inventory/overview', headers=AUTH, params={'sales_category': category}).json()['recent_receipts']
+        assert [r['id'] for r in rows] == receipt_ids[-1:-6:-1]
+        assert all(r['product_id'] == item['product_id'] and r['quantity'] == 1 for r in rows)
+    assert client.get(BASE + '/inventory/overview', headers=AUTH, params={'sales_category': empty['id']}).json()['recent_receipts'] == []

@@ -3,13 +3,18 @@ import {adminAuthFetch} from './admin-auth-fetch.ts';
 export const supplierDetailLimits = { english_name:120, representative_name:80, phone:40, business_number:40, contact_name:80, contact_phone:40, email:254, country_code:2, region:120, city:120, postal_code:20, address:240, address_detail:240, memo:1000 } as const;
 export type SupplierDetails = Record<keyof typeof supplierDetailLimits,string>;
 export type Supplier=SupplierDetails&{id:string;name:string;is_active:boolean;version:number};
-export type CatalogCategory={id:string;name:string;code:string;parent_id:string|null;is_active:boolean;sort_order:number;version:number};
+export type CatalogCategory={product_type?:ProductType;id:string;name:string;code:string;parent_id:string|null;is_active:boolean;sort_order:number;version:number};
 export const seasonCodes=['SP','SU','FA','WI','ALL'] as const;
 export type SeasonCode=typeof seasonCodes[number];
 export type SeasonOption={code:SeasonCode;label:string};
-export type ProductDraft={details?:ProductDetails;publication_status?:'draft'|'published'|'paused';publication_can_publish?:boolean;publication_visible?:boolean;publication_reasons?:string[];id:string;name:string;internal_name:string;category_id:string;category:string;seasons:SeasonCode[];description:string;version:number};
-export type OptionValue={id:string;kind:"color"|"size";name:string;code:string;is_active:boolean;sort_order:number;version:number};
-export type CatalogSku={reserved_quantity?:number;available_quantity?:number;is_active:boolean;color_id?:string;size_id?:string;id:string;product_id:string;code:string;color:string;size:string;reorder_point:number;on_hand:number;version:number};
+export const productTypes = ["apparel", "accessory", "diy_kit"] as const;
+export type ProductType = typeof productTypes[number];
+export const productTypeLabels = {apparel:"의류",accessory:"키링·액세서리",diy_kit:"DIY 키트"} as const;
+export function parseProductType(value:unknown):ProductType { if(value===undefined)return "apparel"; if(!productTypes.includes(value as ProductType))throw Error("Invalid product type");return value as ProductType; }
+export function productOptionLabels(type:ProductType = "apparel") { return type==="apparel"?{color:"색상",size:"사이즈"}:type==="accessory"?{color:"디자인",size:"규격"}:{color:"디자인",size:"구성"}; }
+export type ProductDraft={product_type?:ProductType;details?:ProductDetails;publication_status?:'draft'|'published'|'paused';publication_can_publish?:boolean;publication_visible?:boolean;publication_reasons?:string[];id:string;name:string;internal_name:string;category_id:string;category:string;seasons:SeasonCode[];description:string;version:number};
+export type OptionValue={product_type?:ProductType;id:string;kind:"color"|"size";name:string;code:string;is_active:boolean;sort_order:number;version:number};
+export type CatalogSku={reserved_quantity?:number;allocated_quantity?:number;available_quantity?:number;is_active:boolean;color_id?:string;size_id?:string;id:string;product_id:string;code:string;color:string;size:string;reorder_point:number;on_hand:number;version:number};
 export const movementReasonLabels={receipt:"입고",sale:"판매",gift:"증정 (지인 제공 포함)",disposal:"불량·폐기",other_out:"기타 출고",adjust_in:"재고 증가 조정",adjust_out:"재고 감소 조정",legacy:"기존 기록 (미분류)"} as const;
 export type MovementReasonCode=keyof typeof movementReasonLabels;
 export type Movement={supplier_id?:string|null;supplier_name?:string|null;reason_code?:MovementReasonCode;id:string;sku_id:string;delta:number;reason:string;actor:string;created_at:string;balance_after:number;request_id:string};
@@ -29,10 +34,25 @@ export function parseSupplier(v:unknown):Supplier{
   if(details.country_code!==''&&!/^[A-Z]{2}$/.test(details.country_code))throw Error('Invalid supplier country');
   return{...details,id:str(s.id),name:str(s.name),is_active:s.is_active,version:int(s.version)};
 }
-export function parseCategory(v:unknown):CatalogCategory{const c=obj(v);if(typeof c.is_active!=='boolean')throw Error('Invalid category status');return{id:str(c.id),name:str(c.name),code:str(c.code),parent_id:c.parent_id===null?null:str(c.parent_id),is_active:c.is_active,sort_order:int(c.sort_order),version:int(c.version)};}
+export function parseCategory(v:unknown):CatalogCategory{const c=obj(v);if(typeof c.is_active!=='boolean')throw Error('Invalid category status');return{product_type:parseProductType(c.product_type),id:str(c.id),name:str(c.name),code:str(c.code),parent_id:c.parent_id===null?null:str(c.parent_id),is_active:c.is_active,sort_order:int(c.sort_order),version:int(c.version)};}
 function parseSeasons(v:unknown):SeasonCode[]{if(!Array.isArray(v)||v.some(code=>!seasonCodes.includes(code))||new Set(v).size!==v.length||(v.includes('ALL')&&v.length>1))throw Error('Invalid seasons');const ordered=seasonCodes.filter(code=>v.includes(code));if(ordered.some((code,index)=>code!==v[index]))throw Error('Invalid season order');return ordered;}
-export function parseProduct(v:unknown):ProductDraft{const p=obj(v);const publication=p.publication_status===undefined?{}:{publication_status:(['draft','published','paused'].includes(String(p.publication_status))?p.publication_status:(()=>{throw Error('Invalid publication status')})()) as 'draft'|'published'|'paused',publication_can_publish:p.publication_can_publish===true,publication_visible:p.publication_visible===true,publication_reasons:Array.isArray(p.publication_reasons)?p.publication_reasons.map(r=>str(r)):[]};return{...publication,details:parseProductDetails(p.details),id:str(p.id),name:str(p.name),internal_name:str(p.internal_name),category_id:str(p.category_id),category:str(p.category),seasons:parseSeasons(p.seasons),description:str(p.description,true),version:int(p.version)};}
-export function parseSku(v:unknown):CatalogSku{const s=obj(v);const active=s.is_active===undefined?true:s.is_active;if(typeof active!=='boolean')throw Error('Invalid SKU usage status');const references=s.color_id===undefined&&s.size_id===undefined?{}:{color_id:str(s.color_id),size_id:str(s.size_id)};const availability=s.reserved_quantity===undefined&&s.available_quantity===undefined?{}:{reserved_quantity:int(s.reserved_quantity),available_quantity:int(s.available_quantity)};if(availability.available_quantity!==undefined&&availability.available_quantity!==Math.max(0,int(s.on_hand)-availability.reserved_quantity!))throw Error('Invalid inventory availability');return{...availability,...references,is_active:active,id:str(s.id),product_id:str(s.product_id),code:str(s.code),color:str(s.color),size:str(s.size),reorder_point:int(s.reorder_point),on_hand:int(s.on_hand),version:int(s.version)};}
+export function parseProduct(v:unknown):ProductDraft{const p=obj(v);const publication=p.publication_status===undefined?{}:{publication_status:(['draft','published','paused'].includes(String(p.publication_status))?p.publication_status:(()=>{throw Error('Invalid publication status')})()) as 'draft'|'published'|'paused',publication_can_publish:p.publication_can_publish===true,publication_visible:p.publication_visible===true,publication_reasons:Array.isArray(p.publication_reasons)?p.publication_reasons.map(r=>str(r)):[]};return{...publication,product_type:parseProductType(p.product_type),details:parseProductDetails(p.details),id:str(p.id),name:str(p.name),internal_name:str(p.internal_name),category_id:str(p.category_id),category:str(p.category),seasons:parseSeasons(p.seasons),description:str(p.description,true),version:int(p.version)};}
+export function parseSku(v:unknown):CatalogSku{
+  const s=obj(v);
+  const active=s.is_active===undefined?true:s.is_active;
+  if(typeof active!=='boolean')throw Error('Invalid SKU usage status');
+  const on_hand=int(s.on_hand);
+  const references=s.color_id===undefined&&s.size_id===undefined?{}:{color_id:str(s.color_id),size_id:str(s.size_id)};
+  let availability: Pick<CatalogSku,'reserved_quantity'|'allocated_quantity'|'available_quantity'> = {};
+  if(s.reserved_quantity!==undefined||s.available_quantity!==undefined||s.allocated_quantity!==undefined){
+    const reserved_quantity=int(s.reserved_quantity);
+    const available_quantity=int(s.available_quantity);
+    const allocated_quantity=s.allocated_quantity===undefined?undefined:int(s.allocated_quantity);
+    if(available_quantity!==Math.max(0,on_hand-reserved_quantity)||(allocated_quantity??0)>reserved_quantity)throw Error('Invalid inventory availability');
+    availability={reserved_quantity,available_quantity,...(allocated_quantity===undefined?{}:{allocated_quantity})};
+  }
+  return{...availability,...references,is_active:active,id:str(s.id),product_id:str(s.product_id),code:str(s.code),color:str(s.color),size:str(s.size),reorder_point:int(s.reorder_point),on_hand,version:int(s.version)};
+}
 export function parseMovement(v:unknown):Movement{const m=obj(v);const code=m.reason_code??"legacy";if(!Object.hasOwn(movementReasonLabels,code as string)||m.reason_code===null)throw Error("Invalid movement reason");const delta=int(m.delta,-1000000);if(delta===0||((code==='receipt'||code==='adjust_in')&&delta<0)||(['sale','gift','disposal','other_out','adjust_out'].includes(code as string)&&delta>0)||!Number.isFinite(Date.parse(str(m.created_at))))throw Error('Invalid movement');const supplier_id=m.supplier_id==null?null:str(m.supplier_id);const supplier_name=m.supplier_name==null?null:str(m.supplier_name);if((supplier_id===null)!==(supplier_name===null)||(supplier_id&&code!=='receipt'))throw Error('Invalid movement supplier');return{supplier_id,supplier_name,reason_code:code as MovementReasonCode,id:str(m.id),sku_id:str(m.sku_id),delta,reason:str(m.reason,true),actor:str(m.actor),created_at:str(m.created_at),balance_after:int(m.balance_after),request_id:str(m.request_id)};}
 function list<T extends {id:string}>(v:unknown,parse:(v:unknown)=>T):T[]{if(!Array.isArray(v))throw Error('Invalid list');const rows=v.map(parse);if(new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('Duplicate ID');return rows;}
 export function parseCatalog(v:unknown):Catalog {
@@ -48,7 +68,7 @@ export function parseCatalog(v:unknown):Catalog {
   if(products.some(product=>!categories.some(category=>category.id===product.category_id&&category.name===product.category))||skus.some(s=>!products.some(p=>p.id===s.product_id))||movements.some(m=>!skus.some(s=>s.id===m.sku_id)))throw Error('Broken relation');
   const readiness=c.product_readiness===undefined?undefined:parseProductReadiness(c.product_readiness,products.map(p=>p.id));
   const optionValues=c.option_values===undefined?undefined:list(c.option_values,parseOptionValue);
-  if(optionValues){if(new Set(optionValues.map(v=>v.kind+':'+v.code)).size!==optionValues.length)throw Error('Duplicate option code');if(skus.some(s=>(s.color_id!==undefined&&!optionValues.some(v=>v.id===s.color_id&&v.kind==='color'))||(s.size_id!==undefined&&!optionValues.some(v=>v.id===s.size_id&&v.kind==='size'))))throw Error('Broken option reference');}
+  if(optionValues){if(new Set(optionValues.map(v=>v.kind+':'+v.code)).size!==optionValues.length)throw Error('Duplicate option code');if(skus.some(s=>(s.color_id!==undefined&&!optionValues.some(v=>v.id===s.color_id&&v.kind==='color'&&(v.product_type??'apparel')===(products.find(p=>p.id===s.product_id)?.product_type??'apparel')))||(s.size_id!==undefined&&!optionValues.some(v=>v.id===s.size_id&&v.kind==='size'&&(v.product_type??'apparel')===(products.find(p=>p.id===s.product_id)?.product_type??'apparel')))))throw Error('Broken option reference');}
   if(c.country_codes!==undefined&&!Array.isArray(c.country_codes))throw Error('Invalid country codes');
   const countryCodes = c.country_codes === undefined ? undefined : (c.country_codes as unknown[]).map(value => { const code=str(value); if(!/^[A-Z]{2}$/.test(code))throw Error('Invalid country code'); return code; });
   if(countryCodes && new Set(countryCodes).size !== countryCodes.length)throw Error('Duplicate country code');
@@ -66,9 +86,10 @@ export function categoryPath(categories:CatalogCategory[],categoryId:string):str
   const parent=categories.find(item=>item.id===category.parent_id);
   return parent?`${parent.name} > ${category.name}`:`${category.name} · 세부 분류 미지정`;
 }
-export function internalNamePreview(categories:CatalogCategory[],categoryId:string,seasons:SeasonCode[]):string{
+export function internalNamePreview(categories:CatalogCategory[],categoryId:string,seasons:SeasonCode[],productType:ProductType="apparel"):string{
   const child=categories.find(item=>item.id===categoryId);
   const root=categories.find(item=>item.id===child?.parent_id);
+  if(productType!=='apparel')return child&&root?`${root.code}-${child.code}-자동 생성`:'세부 카테고리 선택 후 자동 생성';
   return child&&root&&seasons.length?`${root.code}-${child.code}-${seasons.join('')}-자동 생성`:'세부 카테고리와 계절 선택 후 자동 생성';
 }
 export type CatalogFailure='auth'|'conflict'|'validation'|'missing'|'unavailable';
@@ -110,7 +131,7 @@ export function parseProductReadiness(value:unknown,productIds:string[]):Product
 export function parseOptionValue(value:unknown):OptionValue{
   const v=obj(value),kind=v.kind,name=str(v.name),code=str(v.code),sort_order=int(v.sort_order),version=int(v.version);
   if((kind!=='color'&&kind!=='size')||typeof v.is_active!=='boolean'||[...name].length>80||!/^[A-Z0-9]{1,12}$/.test(code)||sort_order>10000||version>2147483647)throw Error('Invalid option value');
-  return{id:str(v.id),kind,name,code,is_active:v.is_active,sort_order,version};
+  return{product_type:parseProductType(v.product_type),id:str(v.id),kind,name,code,is_active:v.is_active,sort_order,version};
 }
 
 
@@ -141,3 +162,14 @@ export function parseMovementConfirmation(value:unknown,request:MovementRequest)
 
 
 
+
+export function categoryProductType(categories:CatalogCategory[],parentId:string|null,rootType:ProductType):ProductType {
+  if(parentId===null)return rootType;
+  const parent=categories.find(category=>category.id===parentId&&category.parent_id===null&&category.is_active);
+  if(!parent)throw Error('사용 중인 상위 대분류를 선택해 주세요.');
+  return parent.product_type??'apparel';
+}
+
+export function productImageLabels(type:ProductType='apparel') {
+  return type==='apparel'?{design:'내부 시안',model:'모델 착용 이미지',garment:'의류 단독 이미지'}:{design:'내부 시안',model:'연출 이미지',garment:'상품 이미지'};
+}

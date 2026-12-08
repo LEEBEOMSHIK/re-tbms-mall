@@ -7,6 +7,7 @@ import {selectedCheckoutCart,checkoutEntryPath,type CheckoutEntry} from '@/lib/c
 import {emptyShipping,parseCheckout,parseCheckouts,type Checkout,type Shipping} from '@/lib/customer-checkout';
 import {parseAccount,type Account} from '@/lib/customer-account';
 import {cartEstimate} from '@/lib/cart-selection';
+import {CheckoutPolicyNotice} from './checkout-policy-notice';
 import {ShoppingOption} from './shopping-option';
 import {ShippingFields} from './customer-shipping-fields';
 import './customer-account.css';
@@ -20,7 +21,7 @@ const errorText=(reason:string)=>reason==='auth'?'로그인이 필요해요.':re
 function CheckoutItems({items}: {items: CartItem[]}) {
  return <ul className="live-order-lines">{items.map(item =>
   <li key={item.sku_id} className="live-order-item">
-   <div><h3>{item.name}</h3><div className="live-option-line"><ShoppingOption color={item.color} size={item.size}/><span>{item.quantity}개</span></div></div>
+   <div><h3>{item.name}</h3><div className="live-option-line"><ShoppingOption productType={item.product_type} color={item.color} size={item.size}/><span>{item.quantity}개</span></div></div>
    <strong>{item.line_total === null ? '확인 필요' : won(item.line_total)}</strong>
    {!item.available && <p className="checkout-warning">{item.unavailable_reason || '구매할 수 없는 상품이에요.'}</p>}
   </li>
@@ -61,8 +62,10 @@ export function LiveCheckout({id,entry={kind:'cart'}}:{id?:string;entry?:Checkou
   {!direct&&checkoutCart.has_unavailable&&<p>구매할 수 없는 상품을 장바구니에서 정리해 주세요.</p>}<Link href="/cart">장바구니로 돌아가기</Link>
  </section>}
  {state==='ready'&&draft&&<form onSubmit={e=>e.preventDefault()} className="checkout-grid"><div className="checkout-sections"><section className="checkout-section"><h2>주문 상품</h2><CheckoutItems items={items}/></section>
- <section className="checkout-section"><h2>배송지</h2>{accountError&&<p className="checkout-subtle">저장된 배송지를 불러오지 못했어요. 직접 입력하거나 페이지를 새로 열어 주세요.</p>}{account&&account.addresses.length>0&&<label className="account-label">저장된 배송지 선택<select disabled={busy||!!pending} defaultValue="" onChange={e=>{const a=account.addresses.find(a=>a.id===e.target.value);if(a){changeShipping({...a.shipping});}e.target.value=''}}><option value="">배송지를 선택해 주세요</option>{account.addresses.map(a=><option key={a.id} value={a.id}>{a.label}{a.is_default?' · 기본':''} · {a.shipping.recipient}</option>)}</select></label>}<ShippingFields value={shipping} onChange={changeShipping} disabled={busy||!!pending}/><p className="checkout-subtle">작성 내용은 이 탭에서 임시로 유지됩니다. 다음 주문에도 사용할 배송지는 <Link href="/account">배송 정보 관리</Link>에서 등록해 주세요.</p><p className="checkout-delivery">결제 확인 후 1~3영업일 이내 출고 · 주문당 배송지 한 곳으로 합배송</p></section></div>
- <aside className="checkout-summary"><h2>주문금액</h2><dl><div><dt>현재 상품금액</dt><dd>{won(draft.total)}</dd></div><div><dt>일반 지역 기본 배송비</dt><dd>{draft.shipping_fee===null?'배송지 확인 후 안내':won(draft.shipping_fee)}</dd></div></dl><div className="checkout-grand"><span>최종 결제금액</span><strong>확인 필요</strong></div><p className="checkout-warning">제주·도서산간은 추가 운임 확정 전 결제가 제한됩니다. 최종 배송비와 배송 가능 지역은 결제 서비스 연결 후 확인됩니다.</p><button type="button" disabled className="checkout-action live-payment-disabled">결제 준비 중</button><p className="checkout-subtle">결제를 시작하면 선택한 상품의 재고를 10분간 확보합니다. 결제가 승인되면 구매가 확정되고, 결제하지 않고 시간이 지나면 재고가 해제됩니다.</p></aside></form>}
+ <section className="checkout-section"><h2>배송지</h2>{accountError&&<p className="checkout-subtle">저장된 배송지를 불러오지 못했어요. 직접 입력하거나 페이지를 새로 열어 주세요.</p>}{account&&account.addresses.length>0&&<label className="account-label">저장된 배송지 선택<select disabled={busy||!!pending} defaultValue="" onChange={e=>{const a=account.addresses.find(a=>a.id===e.target.value);if(a){changeShipping({...a.shipping});}e.target.value=''}}><option value="">배송지를 선택해 주세요</option>{account.addresses.map(a=><option key={a.id} value={a.id}>{a.label}{a.is_default?' · 기본':''} · {a.shipping.recipient}</option>)}</select></label>}<ShippingFields value={shipping} onChange={changeShipping} disabled={busy||!!pending}/><p className="checkout-subtle">작성 내용은 이 탭에서 임시로 유지됩니다. 다음 주문에도 사용할 배송지는 <Link href="/account">배송 정보 관리</Link>에서 등록해 주세요.</p></section>
+ {draft.session_guard && <CheckoutPolicyNotice key={draft.id+':'+draft.session_guard} id={draft.id} sessionGuard={draft.session_guard}/>}</div>
+ <aside className="checkout-summary"><h2>주문금액</h2><dl><div><dt>현재 상품금액</dt><dd>{won(draft.total)}</dd></div><div><dt>일반 지역 기본 배송비</dt><dd>{draft.shipping_fee===null?'배송지 확인 후 안내':won(draft.shipping_fee)}</dd></div></dl><div className="checkout-grand"><span>최종 결제금액</span><strong>확인 필요</strong></div><p className="checkout-warning">제주·도서산간은 추가 운임 확정 전 결제가 제한됩니다. 최종 배송비와 배송 가능 지역은 결제 서비스 연결 후 확인됩니다.</p>
+ <button type="button" disabled className="checkout-action live-payment-disabled">결제 준비 중</button><p className="checkout-subtle">결제를 시작하면 선택한 상품의 재고를 10분간 확보합니다. 결제가 승인되면 구매가 확정되고, 결제하지 않고 시간이 지나면 재고가 해제됩니다.</p></aside></form>}
  </div>;
 }
 

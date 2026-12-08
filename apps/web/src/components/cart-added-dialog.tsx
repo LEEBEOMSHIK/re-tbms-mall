@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import {useEffect, useId, useRef} from 'react';
-import {colorChipLabel} from '@/lib/color-chip';
+import {productColorLabel} from '@/lib/product-option-labels';
 import {won, type CartItem} from '@/lib/customer-shopping';
 import {productSizeLabel} from '@/lib/product-option-labels';
 import {shopImage} from '@/lib/storefront';
@@ -33,7 +33,7 @@ export function CartAddedDialog({item, onClose}: {item: CartItem; onClose: () =>
     </header>
     <div className={styles.item}>
       {item.image && <Image src={shopImage(item.image)} alt="" width={64} height={80} unoptimized/>}
-      <div><strong>{item.name}</strong><p>{colorChipLabel(item.color)} / {productSizeLabel(item.size)}</p></div>
+      <div><strong>{item.name}</strong><p>{productColorLabel(item.color,item.product_type)} / {productSizeLabel(item.size,item.product_type)}</p></div>
     </div>
     <div className={styles.total}><span>장바구니 수량 {item.quantity}개</span><strong>{item.line_total === null ? '금액 확인 필요' : won(item.line_total)}</strong></div>
     <p className={styles.note}>장바구니에 담은 상품의 재고는 예약되지 않아요.</p>

@@ -18,6 +18,7 @@ async function proxy(request: Request, method: 'GET' | 'PUT') {
       method, body, cache: 'no-store', signal: AbortSignal.timeout(10000),
       headers: { Authorization: `Bearer ${session.token}`, ...(method === 'PUT' ? { 'Content-Type': 'application/json' } : {}) },
     });
+    if (response.status === 403) return reply({ error: '이 관리자 업무에 접근할 권한이 없습니다.' }, 403);
     if (!response.ok) return reply({ error: '진열 요청을 처리하지 못했습니다.' }, [401,409,422].includes(response.status) ? response.status : 503);
     return reply(parseStorefront(await response.json()));
   } catch { return reply({ error: '관리 서버에 연결하지 못했습니다.' }, 503); }

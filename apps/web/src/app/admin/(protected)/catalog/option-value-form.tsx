@@ -1,9 +1,10 @@
 'use client';
 
+import {useFeedbackFocus} from '@/components/ui/use-feedback-focus';
 import { useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { catalogRequest, parseOptionValue, type Catalog, type CatalogFailure, type OptionValue } from '@/lib/catalog';
-import { FormChoice, FormLabel, FormRequiredHint } from '@/components/ui/form-controls';
+import { productOptionLabels, productTypes, productTypeLabels, type ProductType, catalogRequest, parseOptionValue, type Catalog, type CatalogFailure, type OptionValue } from '@/lib/catalog';
+import { FormChoice, FormLabel, FormRequiredHint, FormSelect } from '@/components/ui/form-controls';
 
 const errors: Record<CatalogFailure, string> = {
   auth: '로그인이 만료되었습니다. 다시 로그인해 주세요.',
@@ -13,18 +14,20 @@ const errors: Record<CatalogFailure, string> = {
   unavailable: '저장 결과를 확인할 수 없습니다. 입력은 유지됩니다. 목록에서 저장 여부를 먼저 확인해 주세요.',
 };
 
-export function OptionValueForm({ kind, initial, idPrefix = 'option-value', onSaved, onCancel, refresh, activeOnly = false, onBusyChange }: {
-  kind: OptionValue['kind']; initial?: OptionValue; idPrefix?: string;
+export function OptionValueForm({ kind, initial, productType, idPrefix = 'option-value', onSaved, onCancel, refresh, activeOnly = false, onBusyChange }: {
+  productType?:ProductType; kind: OptionValue['kind']; initial?: OptionValue; idPrefix?: string;
   onSaved: (value: OptionValue) => Promise<void>; onCancel?: () => void; refresh: () => Promise<Catalog | null>;
   activeOnly?: boolean; onBusyChange?: (busy: boolean) => void;
 }) {
+  const [selectedType,setSelectedType]=useState<ProductType>(initial?.product_type??productType??'apparel');
   const [form, setForm] = useState({ name: initial?.name || '', code: initial?.code || '', sort_order: String(initial?.sort_order ?? 0), is_active: initial?.is_active ?? true });
   const [version, setVersion] = useState(initial?.version);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<CatalogFailure | null>(null);
+  const failureRef=useFeedbackFocus(failure);
   const [notice, setNotice] = useState('');
   const lock = useRef(false);
-  const label = kind === 'color' ? '색상' : '사이즈';
+  const label = productOptionLabels(selectedType)[kind];
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -33,7 +36,7 @@ export function OptionValueForm({ kind, initial, idPrefix = 'option-value', onSa
     try {
       const changes = { name: form.name, sort_order: Number(form.sort_order), is_active: activeOnly || form.is_active };
       const result = await catalogRequest(initial ? `/api/admin/option-values/${initial.id}` : '/api/admin/option-values', parseOptionValue, {
-        method: initial ? 'PUT' : 'POST', body: initial ? { ...changes, version } : { ...changes, kind, code: form.code },
+        method: initial ? 'PUT' : 'POST', body: initial ? { ...changes, version } : { ...changes, product_type:selectedType, kind, code: form.code },
       });
       if (!result.ok) { setFailure(result.reason); return; }
       if (initial) setVersion(result.data.version);
@@ -58,9 +61,9 @@ export function OptionValueForm({ kind, initial, idPrefix = 'option-value', onSa
 
   return <form id={`${idPrefix}-form`} className="ds-form" onSubmit={event => void save(event)}>
     <FormRequiredHint />
-    {failure && <p role="alert" className="admin-session-error">{errors[failure]} {failure === 'auth' && <Link href="/admin/login">관리자 로그인</Link>}</p>}
+    {failure && <div ref={failureRef} tabIndex={-1} role="alert" className="admin-session-error">{errors[failure]} {failure === 'auth' && <Link href="/admin/login">관리자 로그인</Link>}</div>}
     <div aria-live="polite">{notice && <p className="catalog-notice">{notice}</p>}</div>
-    <fieldset disabled={busy}>
+    <fieldset disabled={busy}>{initial?<p className="catalog-note">상품 유형: {productTypeLabels[selectedType]} · 변경 불가</p>:!productType&&<><FormLabel htmlFor={`${idPrefix}-type`} required>상품 유형</FormLabel><FormSelect id={`${idPrefix}-type`} value={selectedType} onChange={value=>setSelectedType(value as ProductType)} options={productTypes.map(value=>({value,label:productTypeLabels[value]}))}/></>}
       <FormLabel htmlFor={`${idPrefix}-name`} required>{label} 이름</FormLabel>
       <input id={`${idPrefix}-name`} aria-labelledby={`${idPrefix}-name-label`} required maxLength={80} value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} />
       <FormLabel htmlFor={`${idPrefix}-code`} required={!initial} hint="변경 불가">{label} 코드</FormLabel>

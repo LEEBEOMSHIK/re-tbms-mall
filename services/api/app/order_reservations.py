@@ -1,7 +1,9 @@
 """Atomic checkout-to-order conversion and pre-provider stock holds."""
 import hashlib
 import json
+import sqlite3
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -122,8 +124,44 @@ def cancel_order(orders, order_id, customer_id, request_id):
         return orders.detail_in_transaction(db, order_id, customer_id, now)
 
 
+def payment_request_hash(checkout_id, version, shipping, expected_goods_total, expected_shipping_total,
+                         expected_lines, policy_revisions=None):
+    payload = [checkout_id, version, shipping, expected_goods_total, expected_shipping_total, expected_lines]
+    if policy_revisions:
+        payload.append(policy_revisions)
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def matching_order(db, customer_id, request_id, digest):
+    if not installed(db):
+        return None
+    previous = db.execute('SELECT order_id,payload_hash FROM order_reservations WHERE customer_id=? AND request_id=?',
+                          (customer_id, request_id)).fetchone()
+    if previous is None:
+        return None
+    order_id, stored_digest = previous
+    if stored_digest != digest:
+        raise HTTPException(409, 'Request identifier reused.')
+    return order_id
+
+
+def replay_order(orders, checkout_id, customer_id, request_id, **payment_fields):
+    """Look for a committed request without initializing order storage."""
+    path = orders.catalog.path
+    if not path.is_file():
+        return None
+    digest = payment_request_hash(checkout_id, **payment_fields)
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, timeout=5)) as db:
+            order_id = matching_order(db, customer_id, request_id, digest)
+    except sqlite3.Error:
+        raise HTTPException(503, 'Order request could not be checked.') from None
+    return orders.detail(order_id, customer_id) if order_id is not None else None
+
+
 def reserve_order(orders, db, customers, *, draft, customer_id, version, request_id,
-                  shipping, expected_goods_total, expected_shipping_total, expected_lines, now=None):
+                  shipping, expected_goods_total, expected_shipping_total, expected_lines, now=None,
+                  policy_revisions=None, load_policy_notices=tuple):
     """Caller holds owned draft lock and orders.transaction(), and validated region/shipping."""
     if not db.in_transaction:
         raise ValueError('Reservation requires the order transaction.')
@@ -131,19 +169,18 @@ def reserve_order(orders, db, customers, *, draft, customer_id, version, request
         raise HTTPException(404, 'Checkout not found.')
     now = orders.clock() if now is None else now
     checkout_id = draft['id']
-    payload = [checkout_id, version, shipping, expected_goods_total, expected_shipping_total, expected_lines]
-    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    digest = payment_request_hash(checkout_id, version, shipping, expected_goods_total, expected_shipping_total,
+                                  expected_lines, policy_revisions)
     initialize(db)
     release_expired(db, now)
-    previous = db.execute('SELECT order_id,payload_hash FROM order_reservations WHERE customer_id=? AND request_id=?',
-                          (customer_id, request_id)).fetchone()
-    if previous:
-        if previous['payload_hash'] != digest:
-            raise HTTPException(409, 'Request identifier reused.')
-        return orders.detail_in_transaction(db, previous['order_id'], customer_id, now)
+    order_id = matching_order(db, customer_id, request_id, digest)
+    if order_id is not None:
+        return orders.detail_in_transaction(db, order_id, customer_id, now)
     if draft['version'] != version:
         raise HTTPException(409, 'Checkout changed.')
-    if db.execute("SELECT 1 FROM order_reservations WHERE checkout_id=? AND status='held'", (checkout_id,)).fetchone():
+    if db.execute('''SELECT 1 FROM order_reservations r JOIN sales_orders o ON o.id=r.order_id
+        WHERE r.checkout_id=? AND (r.status='held' OR (o.status IN ('confirmed','closed') AND o.payment_status='succeeded'))''',
+        (checkout_id,)).fetchone():
         raise HTTPException(409, 'Checkout already has an active order.')
 
     lines = []
@@ -162,6 +199,10 @@ def reserve_order(orders, db, customers, *, draft, customer_id, version, request
     if not lines or prices != expected_lines or goods != expected_goods_total or fee != expected_shipping_total:
         raise HTTPException(409, 'Review the current order prices and shipping fee.')
 
+    policy_notices = load_policy_notices()
+    if (policy_revisions or {}) != {notice['key']: notice['revision'] for notice in policy_notices}:
+        raise HTTPException(409, {'code': 'checkout_policy_changed', 'message': '최신 주문 전 안내를 다시 확인해 주세요.'})
+
     identifier = str(uuid4())
     number = orders.allocate_number(db, identifier, now=datetime.fromtimestamp(now, timezone.utc))
     db.execute("""INSERT INTO sales_orders(id,public_number,customer_id,created_at,status,payment_status,
@@ -174,6 +215,13 @@ def reserve_order(orders, db, customers, *, draft, customer_id, version, request
                     line['size'], line['quantity'], line['effective_price'], line['line_total']))
     db.execute('INSERT INTO sales_order_shipping VALUES(?,?,?,?,?,?,?)',
                (identifier, *(shipping[field] for field in SHIPPING_FIELDS)))
+    if policy_notices:
+        db.execute('''CREATE TABLE IF NOT EXISTS sales_order_policy_notices(
+            order_id TEXT NOT NULL REFERENCES sales_orders(id), key TEXT NOT NULL,
+            revision INTEGER NOT NULL, published_at TEXT NOT NULL, body TEXT NOT NULL,
+            PRIMARY KEY(order_id, key))''')
+        db.executemany('INSERT INTO sales_order_policy_notices VALUES(?,?,?,?,?)',
+                       [(identifier, n['key'], n['revision'], n['published_at'], n['body']) for n in policy_notices])
     db.execute("INSERT INTO order_reservations VALUES(?,?,?,?,?,?,?,'held')",
                (identifier, customer_id, checkout_id, version, request_id, digest, now + HOLD_SECONDS))
     add_event(db, identifier, '주문 생성 및 재고 확보', now)

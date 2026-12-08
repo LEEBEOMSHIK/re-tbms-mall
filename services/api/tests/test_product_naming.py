@@ -15,7 +15,7 @@ def draft(category='tops-tee', name='고객용 이름'):
 def test_category_sequences_persistence_and_edit(tmp_path):
     path = tmp_path / 'catalog.sqlite3'
     store = CatalogStore(path)
-    assert [(c['id'], c['code']) for c in store.get()['categories'] if c['parent_id'] is None] == [
+    assert [(c['id'], c['code']) for c in store.get()['categories'] if c['parent_id'] is None and c['product_type']=='apparel'] == [
         ('tops', 'TOP'), ('outer', 'OUT'), ('bottoms', 'BTM'), ('dresses', 'DRS'), ('other', 'ETC')]
     first = store.create_product(draft())
     assert first['internal_name'] == 'TOP-TEE-SP-000001'
@@ -75,7 +75,7 @@ def test_v1_migration_preserves_entities_and_order(tmp_path):
     assert store.create_product(draft())['internal_name'] == 'TOP-TEE-SP-000001'
     assert CatalogStore(path).get()['products'][:5] == rows
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 22
         assert db.execute('SELECT id,product_id,code,color,size,reorder_point,on_hand,version FROM skus').fetchall() == before_skus
         assert db.execute('SELECT id,sku_id,delta,reason,actor,created_at,balance_after,request_id,request_payload FROM movements').fetchall() == before_movements
         assert not db.execute('PRAGMA foreign_key_check').fetchall()

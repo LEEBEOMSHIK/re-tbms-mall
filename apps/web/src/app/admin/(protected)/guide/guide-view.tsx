@@ -2,24 +2,25 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ADMIN_GUIDES } from '@/lib/admin-guide';
-import { GUIDE_CAPTURES } from '@/lib/admin-guide-captures';
+import { guideCapture } from '@/lib/admin-guide-captures';
 import { GuideCaptureView } from './guide-capture';
 import './guide.css';
 
-export function AdminGuideView() {
+export function AdminGuideView({production}:{production:boolean}) {
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState(ADMIN_GUIDES[0].id);
   useEffect(() => {
     const selectHash = () => {
       const id = window.location.hash.replace(/^#guide-/, '');
-      if (ADMIN_GUIDES.some(guide => guide.id === id)) { setSelectedId(id); }
+      if (ADMIN_GUIDES.some(guide => guide.id === id && !(production && guide.developmentOnly))) { setSelectedId(id); }
     };
     selectHash();
     window.addEventListener('hashchange', selectHash);
     return () => window.removeEventListener('hashchange', selectHash);
-  }, []);
+  }, [production]);
   const words = query.normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const guides = ADMIN_GUIDES.filter(guide => {
+    if (production && guide.developmentOnly) return false;
     const text = [guide.title, guide.summary, ...guide.prerequisites, ...guide.steps.flatMap(step => [step.title, step.description]), guide.completion, ...guide.notes].join(' ').normalize('NFKC').toLocaleLowerCase();
     return words.every(word => text.includes(word));
   });
@@ -32,11 +33,13 @@ export function AdminGuideView() {
       <section key={guide.id} id={`guide-${guide.id}`} className="guide-article" aria-labelledby={`guide-heading-${guide.id}`}>
         <header><p className="guide-step-count">{guide.steps.length}단계로 따라하기</p><h2 id={`guide-heading-${guide.id}`}>{guide.title}</h2><p>{guide.summary}</p><small>내용 확인 <time dateTime={guide.updatedAt}>{guide.updatedAt}</time></small></header>
         {guide.prerequisites.length > 0 && <details className="guide-preparation"><summary>시작하기 전에 · 준비 사항 확인</summary><ul>{guide.prerequisites.map(line => <li key={line}>{line}</li>)}</ul></details>}
-        <h3>진행 순서</h3><ol className="guide-steps">{guide.steps.map((step, index) => <li key={index}>
+        <h3>진행 순서</h3><ol className="guide-steps">{guide.steps.map((step, index) => {
+          const capture = guideCapture(`${guide.id}:${index}`, production);
+          return <li key={index}>
           <div className="guide-step-heading"><span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span><h4>{step.title}</h4></div><p>{step.description}</p>
-          {GUIDE_CAPTURES[`${guide.id}:${index}`] && <GuideCaptureView capture={GUIDE_CAPTURES[`${guide.id}:${index}`]} title={step.title} />}
+          {capture && <GuideCaptureView capture={capture} title={step.title} />}
           {step.href && <Link className="text-link" href={step.href}>{step.linkLabel || '해당 화면 열기'} →</Link>}
-        </li>)}</ol>
+        </li>})}</ol>
         <div className="guide-completion"><h3>완료 확인</h3><p>{guide.completion}</p></div>{guide.notes.length > 0 && <details className="guide-notes"><summary>알아두세요</summary><ul>{guide.notes.map(line => <li key={line}>{line}</li>)}</ul></details>}
       </section>
     </div>}

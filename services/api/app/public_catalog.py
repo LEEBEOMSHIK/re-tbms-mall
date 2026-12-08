@@ -84,9 +84,9 @@ class PublicCatalog:
         category = db.execute('SELECT c.is_active,p.is_active AS parent_active FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.id=?',(p['category_id'],)).fetchone()
         reasons=[]
         if not p['description'].strip(): reasons.append('고객용 상품 설명을 입력해 주세요.')
-        if not images: reasons.append('고객용 모델 또는 의류 이미지를 등록해 주세요.')
+        if not images: reasons.append('고객용 상품 이미지를 등록해 주세요.')
         if not category or not category['is_active'] or not category['parent_active']: reasons.append('사용 중인 상품 카테고리를 선택해 주세요.')
-        if not options: reasons.append('사용 중인 색상·사이즈를 등록해 주세요.')
+        if not options: reasons.append('사용 중인 상품 옵션을 등록해 주세요.')
         return dict(p),state,images,options,reasons
 
     @classmethod
@@ -117,12 +117,12 @@ class PublicCatalog:
     def product(cls,db,product_id,public=True):
         p,state,images,options,reasons=cls.source(db,product_id)
         if public and (state['status']!='published' or reasons): raise HTTPException(404,'Product not found.')
-        from app.order_reservations import held_quantities
-        reserved = held_quantities(db, [option['id'] for option in options])
+        from app.order_stock import committed_quantities
+        reserved = committed_quantities(db, [option['id'] for option in options])
         sizes = [{'id': o['id'], 'color': o['color'], 'size': o['size'],
                   'available': o['on_hand'] > reserved.get(o['id'], 0)} for o in options]
         for image in images: image['url']=f"/api/v1/products/{product_id}/images/{image['id']}"
-        result={'id':p['id'],'name':p['name'],'category_id':p['category_id'],'description':p['description'],
+        result={'id':p['id'],'product_type':p['product_type'],'name':p['name'],'category_id':p['category_id'],'description':p['description'],
             'details':ProductDetails.model_validate_json(p['details']).model_dump(),
             **pricing(state['price'],state['discount_price']),'image':images[0]['url'] if images else '',
             'color':' · '.join(dict.fromkeys(o['color'] for o in options)),
@@ -140,7 +140,7 @@ class PublicCatalog:
                 except HTTPException as exc:
                     if exc.status_code!=404: raise
             category_ids={p['category_id'] for p in products}
-            categories=[{'id':r['id'],'name':r['name'],'parent_id':r['parent_id']} for r in db.execute('SELECT id,name,parent_id FROM categories ORDER BY sort_order,rowid')]
+            categories=[{'id':r['id'],'name':r['name'],'parent_id':r['parent_id'],'product_type':r['product_type']} for r in db.execute('SELECT id,name,parent_id,product_type FROM categories ORDER BY sort_order,rowid')]
             if public:
                 parents={c['parent_id'] for c in categories if c['id'] in category_ids}
                 categories=[c for c in categories if c['id'] in category_ids or c['id'] in parents]

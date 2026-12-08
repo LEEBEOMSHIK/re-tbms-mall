@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, get_args
 
 from fastapi import Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -13,13 +13,17 @@ from starlette.concurrency import run_in_threadpool
 
 DEFAULT_PATH = Path(__file__).resolve().parents[3] / '.local' / 'admin-navigation.sqlite3'
 MAX_BODY = 32 * 1024
-MENU_IDS = {'home', 'catalog', 'inventory', 'factories', 'designs', 'site', 'reviews', 'workboard', 'design-system', 'payment-preparation', 'orders', 'carrier-preparation'}
-MenuId = Literal['home', 'catalog', 'inventory', 'factories', 'designs', 'site', 'reviews', 'workboard', 'design-system', 'payment-preparation', 'orders', 'carrier-preparation']
+MenuId = Literal[
+    'home', 'catalog', 'categories', 'inventory', 'orders', 'sales-analysis', 'sales-channels',
+    'factories', 'designs', 'site', 'reviews', 'workboard', 'design-system',
+    'payment-preparation', 'carrier-preparation',
+]
+MENU_IDS = set(get_args(MenuId))
 DEFAULT_GROUPS = [
     {'id': group_id, 'label': label, 'visible': True,
      'items': [{'id': item, 'visible': True} for item in items]}
     for group_id, label, items in [
-        ('operations', '운영', ['home', 'catalog', 'inventory', 'orders']),
+        ('operations', '운영', ['home', 'catalog', 'categories', 'inventory', 'orders', 'sales-analysis', 'sales-channels']),
         ('production', '제작·협업', ['factories', 'designs']),
         ('site-customer', '사이트·고객', ['site', 'reviews']),
         ('project', '프로젝트', ['workboard', 'design-system', 'payment-preparation', 'carrier-preparation']),
@@ -67,33 +71,41 @@ class NavigationState(StrictModel):
         return groups
 
 
-class TwelveMenuItem(MenuItem):
+class PreSalesNavigationState(NavigationState):
+    registered_menu_ids: ClassVar[set[str]] = MENU_IDS - {'sales-analysis', 'sales-channels'}
+
+
+class PreCategoryNavigationState(PreSalesNavigationState):
+    registered_menu_ids: ClassVar[set[str]] = PreSalesNavigationState.registered_menu_ids - {'categories'}
+
+
+class MerchandisingMenuItem(MenuItem):
     id: MenuId | Literal['merchandising']
 
 
-class TwelveMenuGroup(MenuGroup):
-    items: list[TwelveMenuItem] = Field(max_length=12)
+class MerchandisingMenuGroup(MenuGroup):
+    items: list[MerchandisingMenuItem] = Field(max_length=12)
 
 
-class TwelveMenuNavigationState(NavigationState):
-    registered_menu_ids: ClassVar[set[str]] = (MENU_IDS - {'design-system'}) | {'merchandising'}
-    groups: list[TwelveMenuGroup] = Field(min_length=1, max_length=8)
+class MerchandisingNavigationState(PreCategoryNavigationState):
+    registered_menu_ids: ClassVar[set[str]] = (PreCategoryNavigationState.registered_menu_ids - {'design-system'}) | {'merchandising'}
+    groups: list[MerchandisingMenuGroup] = Field(min_length=1, max_length=8)
 
 
-class ElevenMenuNavigationState(NavigationState):
-    registered_menu_ids: ClassVar[set[str]] = MENU_IDS - {'design-system'}
+class ElevenMenuNavigationState(PreCategoryNavigationState):
+    registered_menu_ids: ClassVar[set[str]] = PreCategoryNavigationState.registered_menu_ids - {'design-system'}
 
 
-class TenMenuNavigationState(NavigationState):
-    registered_menu_ids: ClassVar[set[str]] = MENU_IDS - {'design-system', 'carrier-preparation'}
+class TenMenuNavigationState(PreCategoryNavigationState):
+    registered_menu_ids: ClassVar[set[str]] = PreCategoryNavigationState.registered_menu_ids - {'design-system', 'carrier-preparation'}
 
 
-class PreviousNavigationState(NavigationState):
-    registered_menu_ids: ClassVar[set[str]] = MENU_IDS - {'design-system', 'orders', 'carrier-preparation'}
+class PreviousNavigationState(PreCategoryNavigationState):
+    registered_menu_ids: ClassVar[set[str]] = PreCategoryNavigationState.registered_menu_ids - {'design-system', 'orders', 'carrier-preparation'}
 
 
-class LegacyNavigationState(NavigationState):
-    registered_menu_ids: ClassVar[set[str]] = MENU_IDS - {'design-system', 'payment-preparation', 'orders', 'carrier-preparation'}
+class LegacyNavigationState(PreCategoryNavigationState):
+    registered_menu_ids: ClassVar[set[str]] = PreCategoryNavigationState.registered_menu_ids - {'design-system', 'payment-preparation', 'orders', 'carrier-preparation'}
 
 
 def failure(status, detail):
@@ -130,8 +142,11 @@ class AdminNavigationStore:
         try:
             return NavigationState.model_validate_json(row[0]).model_dump()
         except ValidationError:
-            # Only the complete old registry is eligible; corrupt states still fail closed.
-            for schema in (TwelveMenuNavigationState, ElevenMenuNavigationState, TenMenuNavigationState, PreviousNavigationState, LegacyNavigationState):
+            # Each historic registry must be complete before upgrading.
+            for schema in (
+                PreSalesNavigationState, PreCategoryNavigationState, MerchandisingNavigationState,
+                ElevenMenuNavigationState, TenMenuNavigationState, PreviousNavigationState, LegacyNavigationState,
+            ):
                 try:
                     legacy = schema.model_validate_json(row[0]).model_dump()
                     break
@@ -140,18 +155,21 @@ class AdminNavigationStore:
             else:
                 raise
 
-            if schema is TwelveMenuNavigationState:
+            if schema is MerchandisingNavigationState:
                 for group in legacy['groups']:
                     group['items'] = [item for item in group['items'] if item['id'] != 'merchandising']
 
-            additions = [('payment-preparation', 'workboard'), ('orders', 'inventory'),
-                         ('carrier-preparation', 'payment-preparation'), ('design-system', 'workboard')]
+            additions = [
+                ('payment-preparation', 'workboard'), ('orders', 'inventory'),
+                ('carrier-preparation', 'payment-preparation'), ('design-system', 'workboard'),
+                ('categories', 'catalog'), ('sales-analysis', 'orders'), ('sales-channels', 'sales-analysis'),
+            ]
             for new_id, anchor in additions:
                 if new_id in schema.registered_menu_ids:
                     continue
                 group = next(g for g in legacy['groups'] if any(i['id'] == anchor for i in g['items']))
                 index = len(group['items'])
-                if new_id in ('carrier-preparation', 'design-system'):
+                if new_id not in ('payment-preparation', 'orders'):
                     index = next(n for n, item in enumerate(group['items']) if item['id'] == anchor) + 1
                 group['items'].insert(index, {'id': new_id, 'visible': True})
             # Preserve revision and all existing presentation choices; persist only on save.

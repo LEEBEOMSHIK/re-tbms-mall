@@ -2,12 +2,14 @@
 import hashlib
 import json
 import re
+from contextlib import ExitStack
 from typing import Annotated, Literal
 from uuid import uuid4
 from fastapi import Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.customer import Mutation, SkuSelection, selected_cart_items
 from app.shipping_policy import standard_fee
+from app.shop_information import MAX_REVISION, PolicyKey, ShopInformationStore
 
 
 class BeginCheckout(BaseModel):
@@ -71,6 +73,7 @@ class StartPayment(Mutation):
     expected_lines: dict[str, Annotated[int, Field(ge=0)]] = Field(min_length=1)
     expected_goods_total: int = Field(ge=0)
     expected_shipping_total: int = Field(ge=0)
+    policy_revisions: dict[PolicyKey, Annotated[int, Field(ge=1, le=MAX_REVISION)]] = Field(default_factory=dict)
 
 
 class EmptyPayment(BaseModel):
@@ -122,7 +125,7 @@ def result(store, db, catalog_db, customer, identifier):
             'created_at': row['created_at'], 'updated_at': row['updated_at']}
 
 
-def register_checkout_routes(app, store):
+def register_checkout_routes(app, store, information: ShopInformationStore):
     prefix = '/api/v1/customer/checkouts'
     def customer(authorization: str | None = Header(default=None)):
         return store.authenticate(authorization)['id']
@@ -171,6 +174,13 @@ def register_checkout_routes(app, store):
             tables(db)
             return result(store, db, catalog_db, who, identifier)
 
+    @app.get(prefix+'/{identifier}/policy-notice', dependencies=dependencies)
+    def policy_notice(identifier: str, who=Depends(customer)):
+        with store.transaction() as db:
+            tables(db)
+            owned(db, who, identifier)
+        return {'items': information.policy_notices()}
+
     @app.put(prefix+'/{identifier}', dependencies=dependencies)
     def save(identifier: str, body: SaveCheckout, who=Depends(customer)):
         with store.transaction() as db, store.catalog.transaction() as catalog_db:
@@ -200,18 +210,22 @@ def register_checkout_routes(app, store):
         with store.transaction() as db:
             tables(db)
             draft = owned(db, who, identifier)
+            if isinstance(body, StartPayment):
+                from app.sales_orders import SalesOrderStore
+                from app.order_reservations import replay_order, reserve_order
+                orders = SalesOrderStore(store.catalog)
+                payment_fields = body.model_dump(exclude={'request_id'})
+                existing = replay_order(orders, identifier, who, body.request_id, **payment_fields)
+                if existing is not None:
+                    return existing
             if verify_delivery is None:
                 raise HTTPException(503, 'Payment provider is not configured. No inventory reserved.')
             if not isinstance(body, StartPayment):
                 raise HTTPException(422, 'Confirm checkout details before starting payment.')
-            shipping = body.shipping.model_dump()
+            shipping = payment_fields['shipping']
             if restricted_region(shipping) or verify_delivery(shipping) is not True:
                 raise HTTPException(409, 'Standard delivery is not verified for this address.')
-            from app.sales_orders import SalesOrderStore
-            from app.order_reservations import reserve_order
-            orders = SalesOrderStore(store.catalog)
-            with orders.transaction() as catalog_db:
+            with ExitStack() as publication, orders.transaction() as catalog_db:
                 return reserve_order(orders, catalog_db, store, draft=draft, customer_id=who,
-                                     version=body.version, request_id=body.request_id, shipping=shipping,
-                                     expected_lines=body.expected_lines, expected_goods_total=body.expected_goods_total,
-                                     expected_shipping_total=body.expected_shipping_total)
+                                     request_id=body.request_id, **payment_fields,
+                                     load_policy_notices=lambda: publication.enter_context(information.lock_policy_notices()))

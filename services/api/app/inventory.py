@@ -15,8 +15,9 @@ from app.countries import COUNTRY_CODES
 from app.factory import migrate_factory, migrate_factory_progress
 from app.shipments import migrate_shipments
 from app.public_catalog import migrate_publication, migrate_discount, migrate_discount_basis, PublicCatalog
-from app.reviews import migrate_reviews
+from app.reviews import migrate_reviews, migrate_half_star_reviews
 from app.product_details import ProductDetails
+from app.sales_categories import migrate_sales_categories, migrate_sales_category_icons
 
 DEFAULT_CATALOG_PATH = Path(__file__).resolve().parents[3] / '.local' / 'catalog.sqlite3'
 MAX_STOCK = 1_000_000
@@ -26,11 +27,15 @@ class Input(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
 
 
+ProductType = Literal['apparel', 'accessory', 'diy_kit']
+
+
 class ProductCreate(Input):
+    product_type: ProductType = 'apparel'
     name: str = Field(min_length=1, max_length=120)
     category_id: str = Field(min_length=1, max_length=80)
     description: str = Field(default='', max_length=2000)
-    seasons: list[str] = Field(max_length=4)
+    seasons: list[str] = Field(default_factory=list, max_length=4)
     details: ProductDetails = Field(default_factory=ProductDetails)
 
     @field_validator('seasons')
@@ -60,6 +65,7 @@ class CategoryUpdate(Input):
 
 
 class CategoryCreate(Input):
+    product_type: ProductType = 'apparel'
     name: str = Field(min_length=1, max_length=80)
     code: str = Field(pattern=r'^[A-Z0-9]{2,12}$')
     parent_id: str | None = Field(max_length=80)
@@ -128,6 +134,7 @@ class SelectedSkuBatchCreate(Input):
 
 
 class OptionValueCreate(Input):
+    product_type: ProductType = 'apparel'
     kind: Literal['color', 'size']
     name: str = Field(min_length=1, max_length=80)
     code: str = Field(pattern=r'^[A-Z0-9]{1,12}$')
@@ -232,9 +239,9 @@ SUPPLIER_ALL_DETAILS = SUPPLIER_DETAILS + SUPPLIER_ADDRESS_FIELDS
 SUPPLIER_COLUMNS = 'id,name,is_active,version,' + ','.join(SUPPLIER_ALL_DETAILS)
 
 
-PRODUCT_COLUMNS = 'id,name,category,description,version,internal_name,category_id,seasons,details'
+PRODUCT_COLUMNS = 'id,name,category,description,version,internal_name,category_id,seasons,details,product_type'
 SKU_COLUMNS = 'id,product_id,code,color,size,reorder_point,on_hand,version,color_id,size_id,is_active'
-OPTION_COLUMNS = 'id,kind,name,code,is_active,sort_order,version'
+OPTION_COLUMNS = 'id,kind,name,code,is_active,sort_order,version,product_type'
 MOVEMENT_COLUMNS = 'id,sku_id,delta,reason,actor,created_at,balance_after,request_id,reason_code,supplier_id,supplier_name'
 SCHEMA = [
     '''CREATE TABLE products (
@@ -293,6 +300,27 @@ def migrate_v2_to_v3(db: sqlite3.Connection) -> None:
                 code = f'{base_code}{suffix}'
             db.execute('INSERT INTO categories(id,name,code,parent_id,sort_order) VALUES(?,?,?,?,?)', (category_id, name, code, parent, order))
     db.execute('PRAGMA user_version=3')
+
+
+
+def option_name_key(product_type, name):
+    return name.casefold() if product_type == 'apparel' else product_type + ':' + name.casefold()
+
+
+def migrate_product_types(db):
+    """Additive migration: preserve IDs, snapshots and existing taxonomy edits."""
+    for table in ('products', 'option_values', 'categories'):
+        if 'product_type' not in {r['name'] for r in db.execute(f'PRAGMA table_info({table})')}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN product_type TEXT NOT NULL DEFAULT 'apparel' CHECK(product_type IN ('apparel','accessory','diy_kit'))")
+    for root, name, code, product_type in [('accessory', '키링·액세서리', 'ACC', 'accessory'), ('diy-kit', 'DIY 키트', 'KIT', 'diy_kit')]:
+        # Conflicting user-owned IDs/codes are preserved; administrators can create typed roots.
+        if db.execute('SELECT 1 FROM categories WHERE id=? OR code=?', (root, code)).fetchone():
+            continue
+        db.execute('INSERT INTO categories(id,name,code,parent_id,sort_order,product_type) VALUES(?,?,?,NULL,100,?)', (root,name,code,product_type))
+        leaf=root+'-general'; leaf_code=code+'GEN'
+        if not db.execute('SELECT 1 FROM categories WHERE id=? OR code=?', (leaf,leaf_code)).fetchone():
+            db.execute('INSERT INTO categories(id,name,code,parent_id,sort_order,product_type) VALUES(?,?,?,?,0,?)', (leaf,name,leaf_code,root,product_type))
+    db.execute('PRAGMA user_version=20')
 
 
 def product_response(row) -> dict:
@@ -412,6 +440,22 @@ class CatalogStore:
                 backup_path = self.path.with_name(self.path.name + '.pre-v17-' + str(uuid4()) + '.bak')
                 with sqlite3.connect(backup_path) as backup:
                     connection.backup(backup)
+            if connection.execute('PRAGMA user_version').fetchone()[0] == 18:
+                backup_path = self.path.with_name(self.path.name + '.pre-v19-' + str(uuid4()) + '.bak')
+                with sqlite3.connect(backup_path) as backup:
+                    connection.backup(backup)
+            if connection.execute('PRAGMA user_version').fetchone()[0] == 19:
+                backup_path = self.path.with_name(self.path.name + '.pre-v20-' + str(uuid4()) + '.bak')
+                with sqlite3.connect(backup_path) as backup:
+                    connection.backup(backup)
+            if connection.execute('PRAGMA user_version').fetchone()[0] == 20:
+                backup_path = self.path.with_name(self.path.name + '.pre-v21-' + str(uuid4()) + '.bak')
+                with sqlite3.connect(backup_path) as backup:
+                    connection.backup(backup)
+            if connection.execute('PRAGMA user_version').fetchone()[0] == 21:
+                backup_path = self.path.with_name(self.path.name + '.pre-v22-' + str(uuid4()) + '.bak')
+                with sqlite3.connect(backup_path) as backup:
+                    connection.backup(backup)
             connection.execute('BEGIN IMMEDIATE')
             version = connection.execute('PRAGMA user_version').fetchone()[0]
             if version == 0:
@@ -491,7 +535,19 @@ class CatalogStore:
             if version == 17:
                 migrate_discount_basis(connection)
                 version = 18
-            if version != 18:
+            if version == 18:
+                migrate_half_star_reviews(connection)
+                version = 19
+            if version == 19:
+                migrate_product_types(connection)
+                version = 20
+            if version == 20:
+                migrate_sales_categories(connection)
+                version = 21
+            if version == 21:
+                migrate_sales_category_icons(connection)
+                version = 22
+            if version != 22:
                 raise HTTPException(503, 'Unsupported catalogue storage version.')
             yield connection
             connection.commit()
@@ -505,11 +561,14 @@ class CatalogStore:
 
     def get(self) -> dict:
         with self.transaction() as db:
-            from app.order_reservations import held_quantities
+            from app.order_stock import stock_commitments
             skus = [category_response(row) for row in db.execute(f'SELECT {SKU_COLUMNS} FROM skus ORDER BY rowid')]
-            reserved = held_quantities(db, [sku['id'] for sku in skus])
+            reserved, allocated = stock_commitments(db, [sku['id'] for sku in skus])
             for sku in skus:
-                sku['reserved_quantity'] = reserved.get(sku['id'], 0)
+                shipment_quantity = allocated.get(sku['id'], 0)
+                sku['reserved_quantity'] = reserved.get(sku['id'], 0) + shipment_quantity
+                if shipment_quantity:
+                    sku['allocated_quantity'] = shipment_quantity
                 sku['available_quantity'] = max(0, sku['on_hand'] - sku['reserved_quantity'])
             readiness = []
             for aggregate in db.execute('''SELECT p.id AS product_id, COUNT(s.id) AS sku_count,
@@ -546,33 +605,53 @@ class CatalogStore:
         state = PublicCatalog.admin_state(db, row['id'])
         return {**result, 'publication_status':state['status'], 'publication_visible':state['public_visible'], 'publication_can_publish':state['can_publish'], 'publication_reasons':state['reasons']}
 
-    def overview(self) -> dict:
+    def overview(self, category: str = '', sales_category: str = '') -> dict:
         """One consistent stock snapshot; inactive options still hold physical stock."""
         with self.transaction() as db:
+            if category:
+                self.require_category(db, category)
+            category_where = "(? = '' OR p.category_id = ? OR p.category_id IN (SELECT id FROM categories WHERE parent_id = ?))"
+            params = (category, category, category)
+            if sales_category:
+                if db.execute('SELECT 1 FROM sales_categories WHERE id=?', (sales_category,)).fetchone() is None:
+                    raise HTTPException(422, 'Choose an existing sales category.')
+                category_where += ''' AND EXISTS (
+                    SELECT 1 FROM sales_category_roots r JOIN categories c
+                    ON c.id=r.root_category_id OR c.parent_id=r.root_category_id
+                    WHERE r.sales_category_id=? AND c.id=p.category_id)'''
+                params += (sales_category,)
             totals = dict(db.execute('''SELECT COUNT(*) AS option_count,
                 COALESCE(SUM(on_hand),0) AS total_on_hand,
                 COALESCE(SUM(CASE WHEN on_hand<=reorder_point THEN 1 ELSE 0 END),0) AS low_stock_count
-                FROM skus''').fetchone())
+                FROM skus s JOIN products p ON p.id=s.product_id WHERE ''' + category_where, params).fetchone())
             preview = [dict(row) for row in db.execute('''SELECT s.id,s.product_id,s.code,s.color,s.size,
                 s.on_hand,s.reorder_point,s.is_active,p.name AS product_name,p.internal_name
                 FROM skus s JOIN products p ON p.id=s.product_id
-                WHERE s.on_hand<=s.reorder_point ORDER BY s.on_hand,s.rowid LIMIT 5''')]
+                WHERE s.on_hand<=s.reorder_point AND ''' + category_where + ' ORDER BY s.on_hand,s.rowid LIMIT 5', params)]
             for row in preview:
                 row['is_active'] = bool(row['is_active'])
+            receipts = [dict(row) for row in db.execute('''
+                SELECT m.id, p.id AS product_id, p.name AS product_name,
+                       s.code, m.delta AS quantity, m.created_at
+                FROM movements m
+                JOIN skus s ON s.id=m.sku_id
+                JOIN products p ON p.id=s.product_id
+                WHERE m.reason_code='receipt' AND m.delta>0 AND ''' + category_where +
+                ' ORDER BY m.rowid DESC LIMIT 5', params)]
             return {'mode': 'local', 'as_of': datetime.now(timezone.utc).isoformat(),
-                    **totals, 'low_stock_preview': preview}
+                    **totals, 'low_stock_preview': preview, 'recent_receipts': receipts}
 
     def create_product(self, body: ProductCreate) -> dict:
         row = {'id': str(uuid4()), **body.model_dump(), 'version': 0}
         with self.transaction() as db:
-            category, parent = self.require_classification(db, body.category_id, body.seasons)
-            season_code = ''.join(body.seasons)
+            category, parent = self.require_classification(db, body.category_id, body.seasons, body.product_type)
+            season_code = ''.join(body.seasons) if body.product_type == 'apparel' else body.product_type.upper()
             db.execute('INSERT OR IGNORE INTO product_name_sequences VALUES(?,?,0)', (body.category_id, season_code))
             db.execute('UPDATE product_name_sequences SET last_value=last_value+1 WHERE category_id=? AND season_code=?', (body.category_id, season_code))
             number = db.execute('SELECT last_value FROM product_name_sequences WHERE category_id=? AND season_code=?', (body.category_id, season_code)).fetchone()[0]
             row.update(category=category['name'], internal_name=f"{parent['code']}-{category['code']}-{season_code}-{number:06d}")
-            db.execute('''INSERT INTO products(id,name,category,description,version,category_id,internal_name,seasons,details)
-                VALUES(:id,:name,:category,:description,:version,:category_id,:internal_name,:seasons,:details)''',
+            db.execute('''INSERT INTO products(id,name,category,description,version,category_id,internal_name,seasons,details,product_type)
+                VALUES(:id,:name,:category,:description,:version,:category_id,:internal_name,:seasons,:details,:product_type)''',
                 {**row, 'seasons': json.dumps(body.seasons), 'details': json.dumps(row['details'])})
         return row
 
@@ -584,11 +663,13 @@ class CatalogStore:
         return category
 
     @classmethod
-    def require_classification(cls, db, category_id, seasons):
+    def require_classification(cls, db, category_id, seasons, product_type='apparel'):
         category = cls.require_category(db, category_id)
         parent = db.execute('SELECT * FROM categories WHERE id=?', (category['parent_id'],)).fetchone()
-        if not seasons or not category['is_active'] or parent is None or not parent['is_active'] or parent['parent_id'] is not None:
+        if (product_type == 'apparel' and not seasons) or (product_type != 'apparel' and seasons) or not category['is_active'] or parent is None or not parent['is_active'] or parent['parent_id'] is not None:
             raise HTTPException(422, 'Choose an active subcategory and at least one season.')
+        if category['product_type'] != product_type or parent['product_type'] != product_type:
+            raise HTTPException(422, 'Choose a category matching the product type.')
         return category, parent
 
     @staticmethod
@@ -607,8 +688,10 @@ class CatalogStore:
             if db.execute('SELECT id FROM categories WHERE code=?', (body.code,)).fetchone():
                 raise HTTPException(409, 'Category code already exists.')
             row = {'id': str(uuid4()), **body.model_dump(), 'version': 0}
-            db.execute('''INSERT INTO categories(id,name,code,parent_id,sort_order,is_active,version)
-                VALUES(:id,:name,:code,:parent_id,:sort_order,:is_active,:version)''', row)
+            if body.parent_id is not None:
+                row['product_type'] = parent['product_type']
+            db.execute('''INSERT INTO categories(id,name,code,parent_id,sort_order,is_active,version,product_type)
+                VALUES(:id,:name,:code,:parent_id,:sort_order,:is_active,:version,:product_type)''', row)
         return row
 
     def update_category(self, category_id: str, body: CategoryUpdate) -> dict:
@@ -626,20 +709,22 @@ class CatalogStore:
 
     def update_product(self, product_id: str, body: ProductUpdate) -> dict:
         with self.transaction() as db:
-            current = db.execute('SELECT version,internal_name,category_id,seasons,details FROM products WHERE id=?', (product_id,)).fetchone()
+            current = db.execute('SELECT version,internal_name,category_id,seasons,details,product_type FROM products WHERE id=?', (product_id,)).fetchone()
             if current is None:
                 raise HTTPException(404, 'Product not found.')
             if current['version'] != body.version:
                 raise HTTPException(409, 'Product changed. Reload before saving.')
+            if current['product_type'] != body.product_type and db.execute('SELECT 1 FROM skus WHERE product_id=? LIMIT 1', (product_id,)).fetchone():
+                raise HTTPException(409, 'Product type cannot change after SKU registration.')
             category = self.require_category(db, body.category_id)
-            if current['category_id'] != body.category_id or json.loads(current['seasons']) != body.seasons:
-                self.require_classification(db, body.category_id, body.seasons)
+            if current['product_type'] != body.product_type or current['category_id'] != body.category_id or json.loads(current['seasons']) != body.seasons:
+                self.require_classification(db, body.category_id, body.seasons, body.product_type)
             row = {'id': product_id, **body.model_dump(), 'version': body.version + 1,
                    'category': category['name'], 'internal_name': current['internal_name']}
             if 'details' not in body.model_fields_set:
                 row['details'] = ProductDetails.model_validate_json(current['details']).model_dump()
             db.execute('''UPDATE products SET name=:name,category=:category,category_id=:category_id,
-                description=:description,version=:version,seasons=:seasons,details=:details WHERE id=:id''',
+                description=:description,version=:version,seasons=:seasons,details=:details,product_type=:product_type WHERE id=:id''',
                 {**row, 'seasons': json.dumps(body.seasons), 'details': json.dumps(row['details'])})
         return row
 
@@ -662,8 +747,8 @@ class CatalogStore:
         row = {'id': str(uuid4()), **body.model_dump(), 'version': 0}
         with self.transaction() as db:
             try:
-                db.execute('''INSERT INTO option_values(id,kind,name,name_key,code,is_active,sort_order,version)
-                    VALUES(:id,:kind,:name,:name_key,:code,:is_active,:sort_order,:version)''', {**row, 'name_key': body.name.casefold()})
+                db.execute('''INSERT INTO option_values(id,kind,name,name_key,code,is_active,sort_order,version,product_type)
+                    VALUES(:id,:kind,:name,:name_key,:code,:is_active,:sort_order,:version,:product_type)''', {**row, 'name_key': option_name_key(row['product_type'], body.name)})
             except sqlite3.IntegrityError:
                 raise HTTPException(409, 'Option name or code already exists for this kind.') from None
         return row
@@ -678,7 +763,7 @@ class CatalogStore:
             row = {**dict(current), **body.model_dump(), 'version': body.version + 1}
             try:
                 db.execute('''UPDATE option_values SET name=:name,name_key=:name_key,is_active=:is_active,
-                    sort_order=:sort_order,version=:version WHERE id=:id''', {**row, 'name_key': body.name.casefold()})
+                    sort_order=:sort_order,version=:version WHERE id=:id''', {**row, 'name_key': option_name_key(row['product_type'], body.name)})
             except sqlite3.IntegrityError:
                 raise HTTPException(409, 'Option name already exists for this kind.') from None
         return row
@@ -701,6 +786,11 @@ class CatalogStore:
                 raise HTTPException(404, 'SKU not found.')
             if current['version'] != body.version:
                 raise HTTPException(409, 'SKU changed. Reload before changing option settings.')
+            if not body.is_active:
+                from app.order_stock import EXCHANGE_ALLOCATIONS, installed
+                if installed(db,EXCHANGE_ALLOCATIONS) and db.execute(
+                    f'SELECT 1 FROM {EXCHANGE_ALLOCATIONS} WHERE sku_id=? AND shipped_at IS NULL',(sku_id,)).fetchone():
+                    raise HTTPException(409,'SKU is reserved for exchange shipments.')
             db.execute('UPDATE skus SET is_active=?,reorder_point=?,version=version+1 WHERE id=?', (body.is_active, body.reorder_point, sku_id))
             return category_response(db.execute(f'SELECT {SKU_COLUMNS} FROM skus WHERE id=?', (sku_id,)).fetchone())
 
@@ -712,7 +802,7 @@ class CatalogStore:
 
     @staticmethod
     def require_sku_values(db, product_id, color_ids, size_ids):
-        product = db.execute('SELECT internal_name FROM products WHERE id=?', (product_id,)).fetchone()
+        product = db.execute('SELECT internal_name,product_type FROM products WHERE id=?', (product_id,)).fetchone()
         if product is None:
             raise HTTPException(404, 'Product not found.')
         values = {}
@@ -721,7 +811,7 @@ class CatalogStore:
                 value = db.execute('SELECT * FROM option_values WHERE id=?', (value_id,)).fetchone()
                 if value is None:
                     raise HTTPException(404, 'Option value not found.')
-                if value['kind'] != kind or not value['is_active']:
+                if value['kind'] != kind or not value['is_active'] or value['product_type'] != product['product_type']:
                     raise HTTPException(422, 'Choose an active option of the correct kind.')
                 values[value_id] = value
         return product, values
@@ -809,7 +899,7 @@ class CatalogStore:
             return self.apply_movement(db, body)
 
     @staticmethod
-    def apply_movement(db, body: MovementCreate, *, supplier_snapshot: str | None = None) -> dict:
+    def apply_movement(db, body: MovementCreate, *, supplier_snapshot: str | None = None, stock_at: float | None = None) -> dict:
         payload_fields = body.model_dump()
         if body.reason_code == 'legacy':
             payload_fields.pop('reason_code')
@@ -839,9 +929,9 @@ class CatalogStore:
         if not 0 <= balance <= MAX_STOCK:
             raise HTTPException(409, 'Movement exceeds the available stock or stock limit.')
         if body.delta < 0:
-            from app.order_reservations import held_quantity
-            if balance < held_quantity(db, body.sku_id):
-                raise HTTPException(409, 'Movement would use stock reserved for orders.')
+            from app.order_stock import committed_quantity
+            if balance < committed_quantity(db, body.sku_id, stock_at):
+                raise HTTPException(409, 'Movement would use stock held or allocated for orders.')
         row = {'id': str(uuid4()), 'sku_id': body.sku_id, 'delta': body.delta, 'reason_code': body.reason_code,
                'supplier_id': body.supplier_id, 'supplier_name': supplier_name,
                'reason': body.reason, 'actor': 'local-admin',

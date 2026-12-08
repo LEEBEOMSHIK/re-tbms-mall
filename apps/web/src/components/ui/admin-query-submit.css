@@ -1,0 +1,20 @@
+.ds-form .sales-search-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border: 1px solid var(--color-link-action-border);
+  background: var(--color-link-action-surface);
+  color: var(--color-link-action);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.sales-search-submit svg { flex-shrink: 0; }
+@media (hover: hover) {
+  .ds-form .sales-search-submit:hover:enabled { background: var(--color-link-action-hover); }
+}
+.ds-form .sales-search-submit:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
+}

@@ -1,4 +1,5 @@
 """Shared validated product details for admin writes and public projections."""
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -13,6 +14,9 @@ class Measurement(DetailInput):
 
 
 class ProductDetails(DetailInput):
+    included_items: str = Field(default='', max_length=2000)
+    required_tools: str = Field(default='', max_length=1000)
+    difficulty: Literal['', 'beginner', 'intermediate', 'advanced'] = ''
     material_info: str = Field(default='', max_length=1000)
     care_instructions: str = Field(default='', max_length=2000)
     measurement_note: str = Field(default='', max_length=1000)

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseOptionValue,parseSku,catalogRequest} from '../src/lib/catalog.ts';
-const value={id:'color-1',kind:'color',name:'검정',code:'BLK',is_active:true,sort_order:0,version:0};
+const value={product_type:'apparel',id:'color-1',kind:'color',name:'검정',code:'BLK',is_active:true,sort_order:0,version:0};
 test('option value contract validates domain kind, stable code and strict edit metadata',()=>{
  assert.deepEqual(parseOptionValue({...value,secret:'ignored'}),value);
  for(const patch of [{kind:'fabric'},{code:'black'},{code:'A-B'},{code:''},{name:''},{is_active:'true'},{sort_order:-1},{sort_order:10001},{version:true}])assert.throws(()=>parseOptionValue({...value,...patch}));

@@ -4,7 +4,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import Link from 'next/link';
 import {useRouter} from 'next/navigation';
-import {catalogRequest,parseCatalog,type ProductDraft} from '@/lib/catalog';
+import {productImageLabels,type ProductType,catalogRequest,parseCatalog,type ProductDraft} from '@/lib/catalog';
 import {parseProductImage,parseProductImages,type ProductImage,type ImageKind} from '@/lib/product-images';
 import {FormLabel,FormRequiredHint,FormSelect} from '@/components/ui/form-controls';
 import {SaveResult} from '@/components/ui/save-result';
@@ -22,7 +22,8 @@ let uploadReceipt:{id:string;productId:string;name:string;scope:ImageScope}|null
 const parseImageListForProduct=(productId:string)=>(raw:unknown)=>{const result=parseProductImages(raw);if(result.images.some(image=>image.product_id!==productId))throw Error('Unexpected product image');return result;};
 const endpoint=(productId:string)=>`/api/admin/products/${encodeURIComponent(productId)}/images`;
 
-export function ProductImages({productId,savedImageId='',scope='customer'}:{productId:string;savedImageId?:string;scope?:ImageScope}){
+export function ProductImages({productId,savedImageId='',scope='customer',productType='apparel'}:{productType?:ProductType;productId:string;savedImageId?:string;scope?:ImageScope}){
+ const imageLabels=productImageLabels(productType);
  const [images,setImages]=useState<ProductImage[]>([]),[loaded,setLoaded]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [target,setTarget]=useState<ProductImage|null>(null),[busy,setBusy]=useState(false),[deleteError,setDeleteError]=useState('');
  const dialog=useRef<HTMLDialogElement>(null),cancel=useRef<HTMLButtonElement>(null),trigger=useRef<HTMLButtonElement|null>(null),result=useRef<HTMLParagraphElement>(null),lock=useRef(false);
@@ -41,15 +42,15 @@ export function ProductImages({productId,savedImageId='',scope='customer'}:{prod
  }
  return <section className="product-images" aria-label={scope==='design'?'내부 시안 이미지 관리':'고객용 상품 이미지 관리'}>
   {(saved||receipt)&&<SaveResult title="이미지 등록이 완료되었습니다" actions={<Link className="catalog-link-button" href={`/admin/catalog/${encodeURIComponent(productId)}/images/new?kind=${scope==='design'?'design':'model'}`}>다른 이미지 등록</Link>}><p className="catalog-confirmed-identity">{saved?.name||receipt?.name}</p><p>{saved?'저장된 이미지를 아래 목록에서 확인했습니다.':error?'등록은 완료되었지만 이미지 목록을 불러오지 못했습니다. 다시 등록하지 말고 목록을 다시 불러와 주세요.':loaded?'등록한 이미지를 현재 목록에서 찾지 못했습니다. 목록을 다시 불러와 주세요.':'저장된 이미지 목록을 확인하고 있습니다.'}</p></SaveResult>}
-  <p className="catalog-note">{scope==='design'?'내부 시안은 관리자만 관리하며, 공유로 지정한 이미지만 담당 공장에 제공됩니다.':'모델·의류 이미지는 상품을 게시하면 고객 화면에 표시됩니다.'}</p>
+  <p className="catalog-note">{scope==='design'?'내부 시안은 관리자만 관리하며, 공유로 지정한 이미지만 담당 공장에 제공됩니다.':productType==='apparel'?'모델·의류 이미지는 상품을 게시하면 고객 화면에 표시됩니다.':'연출·상품 이미지는 상품을 게시하면 고객 화면에 표시됩니다.'}</p>
   <div className="catalog-actions"><button type="button" disabled={busy} onClick={()=>void reload()}>이미지 목록 새로고침</button></div>
   {error&&<p role="alert" className="admin-session-error">{error}</p>}
   {!loaded&&!error&&<p role="status">이미지를 불러오는 중입니다.</p>}
   {savedImageId&&loaded&&!error&&!saved&&!receipt&&<p role="status">요청한 이미지를 현재 목록에서 확인할 수 없습니다.</p>}
   <p ref={result} tabIndex={-1} role="status">{notice}</p>
   {loaded&&groups.filter(group=>inScope(group.kind,scope)).map(group=>{const items=images.filter(image=>image.kind===group.kind);return <section className="product-image-group" key={group.kind} aria-labelledby={`image-group-${group.kind}`}>
-   <header><div><h3 id={`image-group-${group.kind}`}>{group.title}</h3><p className="catalog-note">{group.audience} · {items.length}/10개</p></div><Link className="catalog-link-button" href={`/admin/catalog/${encodeURIComponent(productId)}/images/new?kind=${group.kind}`}>{group.title} 등록</Link></header>
-   {!items.length?<p className="catalog-empty-state">등록된 {group.title}가 없습니다.</p>:<ul className="product-image-grid">{items.map(image=><li key={image.id}><figure><img src={image.data_url} alt={image.alt||image.name}/><figcaption><strong>{image.name}</strong>{image.alt&&<p>{image.alt}</p>}</figcaption></figure><button type="button" disabled={busy} onClick={event=>{trigger.current=event.currentTarget;setDeleteError('');setTarget(image)}} aria-label={`${image.name} 이미지 삭제`}>삭제</button></li>)}</ul>}
+   <header><div><h3 id={`image-group-${group.kind}`}>{imageLabels[group.kind]}</h3><p className="catalog-note">{group.audience} · {items.length}/10개</p></div><Link className="catalog-link-button" href={`/admin/catalog/${encodeURIComponent(productId)}/images/new?kind=${group.kind}`}>{imageLabels[group.kind]} 등록</Link></header>
+   {!items.length?<p className="catalog-empty-state">등록된 {imageLabels[group.kind]}가 없습니다.</p>:<ul className="product-image-grid">{items.map(image=><li key={image.id}><figure><img src={image.data_url} alt={image.alt||image.name}/><figcaption><strong>{image.name}</strong>{image.alt&&<p>{image.alt}</p>}</figcaption></figure><button type="button" disabled={busy} onClick={event=>{trigger.current=event.currentTarget;setDeleteError('');setTarget(image)}} aria-label={`${image.name} 이미지 삭제`}>삭제</button></li>)}</ul>}
   </section>})}
   <dialog ref={dialog} className="catalog-delete-dialog" aria-labelledby="image-delete-heading" onClose={()=>{setTarget(null);trigger.current?.focus()}} onCancel={event=>{if(lock.current)event.preventDefault()}}>
    <h2 id="image-delete-heading">이미지를 삭제할까요?</h2><p>{target?.name}</p><p>삭제 후에는 파일을 다시 등록해야 합니다.</p>{deleteError&&<p role="alert" className="admin-session-error">{deleteError}</p>}
@@ -61,6 +62,7 @@ export function ProductImages({productId,savedImageId='',scope='customer'}:{prod
 export function ProductImageUploader({productId,initialKind='model'}:{productId:string;initialKind?:ImageKind}){
  const scope:ImageScope=initialKind==='design'?'design':'customer';const returnPath=scope==='design'?`/admin/factories/progress/${encodeURIComponent(productId)}`:`/admin/catalog/${encodeURIComponent(productId)}`;const returnLabel=scope==='design'?'시안 상세로':'상품 상세로';
  const router=useRouter();const [product,setProduct]=useState<ProductDraft|null>(null),[loaded,setLoaded]=useState(false),[loadError,setLoadError]=useState('');
+ const imageLabels=productImageLabels(product?.product_type);
  const [kind,setKind]=useState<ImageKind>(initialKind),[name,setName]=useState(''),[alt,setAlt]=useState(''),[dataUrl,setDataUrl]=useState(''),[fileError,setFileError]=useState(''),[reading,setReading]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[saved,setSaved]=useState<ProductImage|null>(null);
  const [dragActive,setDragActive]=useState(false),[selectedFileName,setSelectedFileName]=useState('');const dragDepth=useRef(0),fileInput=useRef<HTMLInputElement>(null);
  const lock=useRef(false),generation=useRef(0),pending=useRef<{id:string;kind:ImageKind;name:string;alt:string;data_url:string}|null>(null);
@@ -99,7 +101,7 @@ export function ProductImageUploader({productId,initialKind='model'}:{productId:
   {!loaded&&!loadError&&<p role="status">상품을 불러오는 중입니다.</p>}
   {loaded&&!product&&<p role="alert">상품을 찾을 수 없습니다. 상품 목록에서 다시 선택해 주세요.</p>}
   {saved?<SaveResult title={scope==='design'?'이미지 등록이 완료되어 시안 상세로 이동합니다':'이미지 등록이 완료되어 상품 상세로 이동합니다'} actions={<Link className="catalog-link-button" href={`${returnPath}?saved_image=${encodeURIComponent(saved.id)}`}>{returnLabel}</Link>}><p>{saved.name}</p></SaveResult>:product&&<section className="catalog-panel catalog-form-panel catalog-form-wide"><h2>{product.name}</h2><p className="catalog-note">{product.internal_name} · 한 번에 이미지 한 개를 등록합니다. 종류별 최대 10개, 파일당 최대 2MB, 가로·세로 각각 4096px 및 총 1,600만 화소 이내입니다.</p><form className="ds-form product-image-form" onSubmit={event=>void submit(event)}><FormRequiredHint/>{error&&<p role="alert" className="admin-session-error">{error}</p>}<fieldset disabled={busy}>
-   {scope==='customer'&&<div className="catalog-field"><FormLabel htmlFor="product-image-kind" required>이미지 종류</FormLabel><FormSelect id="product-image-kind" required value={kind} onChange={value=>setKind(value as ImageKind)} options={groups.filter(group=>inScope(group.kind,scope)).map(group=>({value:group.kind,label:`${group.title} (${group.audience})`}))}/></div>}
+   {scope==='customer'&&<div className="catalog-field"><FormLabel htmlFor="product-image-kind" required>이미지 종류</FormLabel><FormSelect id="product-image-kind" required value={kind} onChange={value=>setKind(value as ImageKind)} options={groups.filter(group=>inScope(group.kind,scope)).map(group=>({value:group.kind,label:`${imageLabels[group.kind]} (${group.audience})`}))}/></div>}
    <div className="catalog-field"><FormLabel htmlFor="product-image-file" required>이미지 파일</FormLabel><div className="product-image-dropzone" data-drag-active={dragActive} aria-busy={reading||busy}
     onDragEnter={event=>{event.preventDefault();event.stopPropagation();if(lock.current||busy)return;dragDepth.current+=1;setDragActive(true)}}
     onDragOver={event=>{event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect=lock.current||busy?'none':'copy'}}
@@ -113,7 +115,7 @@ export function ProductImageUploader({productId,initialKind='model'}:{productId:
    {dataUrl&&<figure className="product-image-preview"><img src={dataUrl} alt={alt||name||'선택한 이미지 미리보기'}/><figcaption>저장 전 미리보기</figcaption></figure>}
    <div className="catalog-field"><FormLabel htmlFor="product-image-name" required>이미지 이름</FormLabel><input id="product-image-name" required maxLength={120} value={name} onChange={event=>setName(event.target.value)}/></div>
    <div className="catalog-field"><FormLabel htmlFor="product-image-alt">이미지 설명</FormLabel><textarea id="product-image-alt" maxLength={240} rows={3} value={alt} onChange={event=>setAlt(event.target.value)}/><p className="catalog-note">필요한 경우 이미지의 특징을 적어 주세요. 설명이 없으면 이미지 이름을 대체 텍스트로 사용합니다.</p></div>
-   <p className="catalog-note">{kind==='design'?'공유로 지정한 시안만 담당 공장에 제공됩니다.':'모델·의류 이미지는 게시 중인 상품의 고객 화면에도 반영됩니다.'}</p>
+   <p className="catalog-note">{kind==='design'?'공유로 지정한 시안만 담당 공장에 제공됩니다.':(product.product_type??'apparel')==='apparel'?'모델·의류 이미지는 게시 중인 상품의 고객 화면에도 반영됩니다.':'연출·상품 이미지는 게시 중인 상품의 고객 화면에도 반영됩니다.'}</p>
    <div className="catalog-actions admin-save-bar"><button className="catalog-primary" type="submit" disabled={busy||reading}>{busy?'등록 중…':'이미지 등록'}</button><Link className="catalog-link-button" href={returnPath}>취소하고 {returnLabel}</Link></div>
   </fieldset></form></section>}
  </main>;
